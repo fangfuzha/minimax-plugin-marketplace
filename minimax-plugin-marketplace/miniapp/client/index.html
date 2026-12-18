@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Plugin Marketplace · 插件市场</title>
+<link rel="stylesheet" href="/marketplace/css/tokens.css">
+<link rel="stylesheet" href="/marketplace/css/base.css">
+<link rel="stylesheet" href="/marketplace/css/layout.css">
+<link rel="stylesheet" href="/marketplace/css/components.css">
+<link rel="stylesheet" href="/marketplace/css/views.css">
+</head>
+<body>
+<div class="app-shell" id="app">
+  <aside class="sidebar" aria-label="插件市场导航" data-i18n-aria-label="app.sidebarLabel">
+    <nav class="sidebar-nav" id="tablist" role="tablist" aria-orientation="vertical" aria-label="插件市场视图" data-i18n-aria-label="tabs.label">
+      <button class="nav-item" id="tab-market" role="tab" aria-controls="panel-market" aria-selected="true" tabindex="0" data-tab="market" type="button">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg></span>
+        <span data-i18n="tabs.market">市场</span>
+      </button>
+      <button class="nav-item" id="tab-installed" role="tab" aria-controls="panel-installed" aria-selected="false" tabindex="-1" data-tab="installed" type="button">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.2 12.3l2.6 2.6 5-5.2"/></svg></span>
+        <span data-i18n="tabs.installed">已安装</span>
+      </button>
+      <button class="nav-item" id="tab-sources" role="tab" aria-controls="panel-sources" aria-selected="false" tabindex="-1" data-tab="sources" type="button">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="5.5" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M8.3 10.9l7.4-4.3M8.3 13.1l7.4 4.3"/></svg></span>
+        <span data-i18n="tabs.sources">源</span>
+      </button>
+      <button class="nav-item" id="tab-logs" role="tab" aria-controls="panel-logs" aria-selected="false" tabindex="-1" data-tab="logs" type="button">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h9.5L19 7v13.5H6z"/><path d="M15 3.5V7h4"/><path d="M9 11h6M9 14.5h6M9 18h3.5"/></svg></span>
+        <span data-i18n="tabs.logs">日志</span>
+      </button>
+      <button class="nav-item nav-item-settings" id="tab-settings" role="tab" aria-controls="panel-settings" aria-selected="false" tabindex="-1" data-tab="settings" type="button">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1.08-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1.08 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></span>
+        <span data-i18n="tabs.settings">设置</span>
+        <span id="settings-update-dot" class="nav-update-dot" aria-hidden="true" hidden></span>
+        <span id="settings-update-note" class="visually-hidden" hidden></span>
+      </button>
+    </nav>
+  </aside>
+
+  <div class="main-area">
+    <header class="toolbar" id="toolbar">
+      <div class="toolbar-heading">
+        <h1 id="view-title" class="view-title">市场</h1>
+      </div>
+    </header>
+
+    <main class="content">
+      <div id="offline-banner" class="banner banner-warning" role="status" aria-live="polite" hidden></div>
+
+      <section id="panel-market" class="panel" role="tabpanel" aria-labelledby="tab-market">
+        <div id="market-controls" class="market-controls">
+          <div class="search-field">
+            <label class="visually-hidden" for="market-search" data-i18n="market.searchLabel">搜索插件</label>
+            <span class="field-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            </span>
+            <input id="market-search" type="search" placeholder="搜索插件名称或描述" data-i18n-placeholder="market.searchPlaceholder" autocomplete="off" spellcheck="false">
+          </div>
+          <span class="select-wrap">
+            <select id="market-category" aria-label="按分类筛选" data-i18n-aria-label="market.filterCategory">
+              <option value="">全部分类</option>
+            </select>
+            <span class="select-chevron" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
+          </span>
+          <span class="select-wrap">
+            <select id="market-source" aria-label="按来源筛选" data-i18n-aria-label="market.filterSource">
+              <option value="">全部来源</option>
+            </select>
+            <span class="select-chevron" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
+          </span>
+        </div>
+        <div class="panel-head">
+          <h2 class="visually-hidden" data-i18n="panel.market">插件市场</h2>
+          <span id="market-count" class="count-text"></span>
+        </div>
+        <div id="market-sources-warning" class="source-warn" hidden></div>
+        <div id="market-state"></div>
+        <div id="market-grid" class="card-grid" hidden></div>
+      </section>
+
+      <section id="panel-installed" class="panel" role="tabpanel" aria-labelledby="tab-installed" hidden>
+        <div class="panel-head">
+          <h2 class="panel-title" data-i18n="installed.heading">已安装插件</h2>
+          <p id="installed-summary" class="muted small"></p>
+          <button id="installed-refresh-btn" class="btn btn-secondary panel-refresh-btn" type="button" data-action="refresh-current" aria-label="重新扫描" data-i18n-aria-label="refresh.installed">
+            <svg class="refresh-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+            <span id="installed-refresh-label" class="refresh-label" data-i18n="refresh.installed">重新扫描</span>
+          </button>
+        </div>
+        <div id="installed-state"></div>
+        <div id="installed-list" class="installed-list" hidden></div>
+      </section>
+
+      <section id="panel-sources" class="panel" role="tabpanel" aria-labelledby="tab-sources" hidden>
+        <div class="panel-head">
+          <h2 class="panel-title" data-i18n="panel.sources">插件源</h2>
+          <button id="sources-refresh-btn" class="btn btn-secondary panel-refresh-btn" type="button" data-action="refresh-current" aria-label="重新加载源" data-i18n-aria-label="refresh.sources">
+            <svg class="refresh-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+            <span id="sources-refresh-label" class="refresh-label" data-i18n="refresh.sources">重新加载源</span>
+          </button>
+        </div>
+        <form id="add-source-form" class="add-source" novalidate>
+          <label class="panel-title" for="source-url" data-i18n="sources.addLabel">添加插件源</label>
+          <div class="input-row">
+            <input id="source-url" type="text" placeholder="GitHub 仓库地址、索引 JSON 或仓库清单 .txt 链接" data-i18n-placeholder="sources.urlPlaceholder" aria-describedby="source-url-error source-url-hint" autocomplete="off" spellcheck="false">
+            <button id="add-source-btn" class="btn btn-primary" type="submit" data-i18n="sources.addButton">添加源</button>
+          </div>
+          <p id="source-url-hint" class="hint" data-i18n="sources.hint">支持 GitHub 仓库根地址（如 github.com/owner/repo）、minimax-plugin-bazaar.json 直链，以及一行一个仓库链接的仓库清单 .txt 订阅源；未写协议时会自动补全为 HTTPS。</p>
+          <p id="source-url-error" class="field-error" role="alert" hidden></p>
+        </form>
+        <div id="sources-state"></div>
+        <div id="sources-list" class="source-list" hidden></div>
+      </section>
+
+      <section id="panel-logs" class="panel panel-logs" role="tabpanel" aria-labelledby="tab-logs" hidden></section>
+
+      <section id="panel-settings" class="panel panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden></section>
+    </main>
+  </div>
+</div>
+
+<div id="toast-layer" class="toast-layer" role="status" aria-live="polite" aria-atomic="true">
+  <div id="toast" class="toast" hidden><span id="toast-text"></span></div>
+</div>
+
+<div id="drawer-layer" class="drawer-layer" hidden>
+  <div class="drawer-backdrop" data-action="close-drawer"></div>
+  <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" tabindex="-1"></aside>
+</div>
+
+<div id="confirm-layer" class="dialog-layer" hidden>
+  <div class="dialog-backdrop" data-action="confirm-cancel"></div>
+  <div id="confirm-dialog" class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-desc" tabindex="-1"></div>
+</div>
+
+<div id="source-detail-layer" class="dialog-layer" hidden>
+  <div class="dialog-backdrop" data-action="close-source-detail"></div>
+  <div id="source-detail-dialog" class="dialog source-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="source-detail-title" tabindex="-1"></div>
+</div>
+
+<div id="color-picker-layer" class="dialog-layer color-picker-layer" hidden>
+  <div class="dialog-backdrop" data-action="cancel-color-picker"></div>
+  <div id="color-picker-dialog" class="dialog color-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="color-picker-title" tabindex="-1"></div>
+</div>
+<script type="module" src="/marketplace/js/main.js"></script>
+</body>
+</html>

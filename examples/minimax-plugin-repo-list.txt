@@ -1,0 +1,3 @@
+# 仓库清单订阅源示例（minimax-plugin-repo-list.txt）
+# 每行一个 GitHub 仓库根地址；空行忽略；# 之后为注释；重复行自动去重。
+https://github.com/fangfuzha/minimax-code-plugins

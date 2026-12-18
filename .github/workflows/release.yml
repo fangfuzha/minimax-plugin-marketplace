@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish plugin ZIP
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run tests
+        run: node tests/server.test.mjs
+
+      - name: Package plugin (validate tag)
+        run: node scripts/release.mjs pack --check-tag "$GITHUB_REF_NAME"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node --input-type=module -e 'import { readFileSync } from "node:fs"; process.stdout.write(JSON.parse(readFileSync("minimax-plugin-marketplace/.minimax-plugin/plugin.json", "utf8")).version)')
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/minimax-plugin-marketplace-${VERSION}.zip" \
+            "dist/minimax-plugin-marketplace-${VERSION}.zip.sha256" \
+            --title "v${VERSION}" \
+            --generate-notes

@@ -1,0 +1,126 @@
+import { existsSync, realpathSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { readMarker } from './markers.mjs';
+import { isPlainObject, stripBom } from './paths.mjs';
+import { compareSemver, sortVersionsDesc } from './semver.mjs';
+
+function normalizePathKey(value) {
+  return value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+async function loadDisabledSet(pluginsDir) {
+  const dbPath = join(dirname(resolve(pluginsDir)), 'v2', 'sqlite', 'runtime-state.sqlite');
+  if (!existsSync(dbPath)) return null;
+  let sqlite;
+  try {
+    sqlite = await import('node:sqlite');
+  } catch {
+    return null;
+  }
+  let db = null;
+  try {
+    db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+    const rows = db.prepare('SELECT canonical_root FROM local_runtime_plugin_local_disabled').all();
+    const set = new Set();
+    for (const row of rows) {
+      const root = row?.canonical_root;
+      if (typeof root === 'string' && root) set.add(normalizePathKey(root));
+    }
+    return set;
+  } catch {
+    return null;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export async function scanInstalledPlugins(pluginsDir, { store = null } = {}) {
+  let dirents;
+  try {
+    dirents = await readdir(pluginsDir, { withFileTypes: true });
+  } catch (err) {
+    if (err?.code === 'ENOENT') return [];
+    throw err;
+  }
+  const disabledSet = await loadDisabledSet(pluginsDir);
+  const items = [];
+  for (const dirent of dirents) {
+    if (!dirent.isDirectory() || dirent.name.startsWith('.')) continue;
+    const dir = join(pluginsDir, dirent.name);
+    let manifest;
+    try {
+      const text = await readFile(join(dir, '.minimax-plugin', 'plugin.json'), 'utf8');
+      manifest = JSON.parse(stripBom(text));
+    } catch {
+      continue;
+    }
+    if (!isPlainObject(manifest) || typeof manifest.name !== 'string') continue;
+    const name = manifest.name;
+    const version = typeof manifest.version === 'string' ? manifest.version : null;
+    const displayName = typeof manifest.displayName === 'string' && manifest.displayName.trim() ? manifest.displayName : name;
+    let disabled = null;
+    if (disabledSet !== null) {
+      const candidates = [dir, join(pluginsDir, dirent.name)];
+      try {
+        candidates.push(realpathSync.native(dir));
+      } catch {
+        /* ignore */
+      }
+      disabled = candidates.some((candidate) => disabledSet.has(normalizePathKey(candidate)));
+    }
+    const marker = await readMarker(dir, name);
+    const managed = marker !== null;
+    let latestVersion = null;
+    let updateAvailable = null;
+    if (managed && store) {
+      const sourceId = marker.source?.sourceId ?? '';
+      const sourceUrl = marker.source?.sourceUrl ?? '';
+      const entryName = marker.source?.entryName ?? '';
+      if (sourceId && entryName) {
+        let index = null;
+        try {
+          // 生效来源：被订阅子仓库覆盖的独立源映射到子源；旧 sourceId 已不存在时按 marker.sourceUrl 回退；
+          // 禁用/冲突禁用的源不参与更新检测。解析不到插件仓库源（含 marker 指向订阅源且无法按 URL 回退）
+          // 时不再兜底读取可能残留的旧缓存，保持 latestVersion/updateAvailable 为 null。
+          const effective =
+            typeof store.resolveEffectiveSource === 'function'
+              ? await store.resolveEffectiveSource(sourceId, sourceUrl ? { sourceUrl } : {})
+              : null;
+          if (effective && effective.enabled) index = await store.readIndex(effective.id);
+        } catch {
+          index = null;
+        }
+        const plugin = index && isPlainObject(index.plugins) ? index.plugins[entryName] : null;
+        if (plugin && isPlainObject(plugin.releases)) {
+          const versions = sortVersionsDesc(Object.keys(plugin.releases));
+          latestVersion = versions[0] ?? null;
+        }
+      }
+      if (latestVersion !== null) {
+        try {
+          updateAvailable = version !== null && compareSemver(latestVersion, version) > 0;
+        } catch {
+          updateAvailable = null;
+        }
+      }
+    }
+    items.push({
+      name,
+      version,
+      displayName,
+      path: resolve(dir),
+      disabled,
+      managed,
+      marker: managed ? marker : null,
+      latestVersion,
+      updateAvailable,
+    });
+  }
+  items.sort((a, b) => a.name.localeCompare(b.name));
+  return items;
+}

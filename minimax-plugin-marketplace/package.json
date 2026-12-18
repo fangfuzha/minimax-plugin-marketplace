@@ -1,0 +1,12 @@
+{
+  "name": "minimax-plugin-marketplace",
+  "version": "1.30.0",
+  "private": true,
+  "scripts": {
+    "test": "node ../tests/server.test.mjs"
+  },
+  "mcode": {
+    "schemaVersion": 2,
+    "miniApp": "./miniapp/miniapp.json"
+  }
+}

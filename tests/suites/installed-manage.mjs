@@ -1,0 +1,507 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+
+import { MARKER_FILENAME } from '../../minimax-plugin-marketplace/miniapp/node/lib/markers.mjs';
+import { api, fixtures, state } from '../fixtures/marketplace-server.mjs';
+import { githubRawRoutes, listFetchCounts } from '../fixtures/http.mjs';
+import { writeFixturePlugin } from '../fixtures/package-builders.mjs';
+
+test('install writes marketplace marker for inbox and direct with source info', async () => {
+  const { httpBase, dataDir, pluginsDir } = state;
+  const updSourceRes = await api('POST', '/api/sources', { url: httpBase + '/upd/minimax-plugin-bazaar.json' });
+  assert.equal(updSourceRes.status, 200, JSON.stringify(updSourceRes.body));
+  const updSource = updSourceRes.body.source;
+  assert.equal(updSource.error, null);
+  assert.equal(updSource.name, '更新源');
+  const sourceUpdId = updSource.id;
+  state.sourceUpdId = sourceUpdId;
+
+  const inbox = await api('POST', '/api/install', { sourceId: sourceUpdId, name: 'same-plugin', version: '1.0.0' });
+  assert.equal(inbox.status, 200, JSON.stringify(inbox.body));
+  assert.equal(inbox.body.mode, 'inbox');
+  const inboxPath = join(dataDir, 'inbox', 'same-plugin-1.0.0');
+  assert.equal(inbox.body.path, inboxPath);
+  const inboxMarker = JSON.parse(await readFile(join(inboxPath, MARKER_FILENAME), 'utf8'));
+  assert.deepEqual(inbox.body.marker, inboxMarker);
+  assert.equal(inboxMarker.schemaVersion, 1);
+  assert.equal(inboxMarker.installedBy, 'minimax-plugin-marketplace');
+  assert.equal(inboxMarker.name, 'same-plugin');
+  assert.equal(inboxMarker.version, '1.0.0');
+  assert.equal(inboxMarker.installMode, 'inbox');
+  assert.equal(new Date(inboxMarker.installedAt).toISOString(), inboxMarker.installedAt);
+  assert.equal(inboxMarker.sha256, fixtures.same100.sha256);
+  assert.deepEqual(inboxMarker.source, {
+    type: 'source',
+    sourceId: sourceUpdId,
+    sourceName: '更新源',
+    sourceUrl: httpBase + '/upd/minimax-plugin-bazaar.json',
+    entryName: 'same-plugin',
+    version: '1.0.0',
+  });
+
+  const direct = await api('POST', '/api/install', {
+    sourceId: sourceUpdId,
+    name: 'upd-plugin',
+    version: '1.0.0',
+    mode: 'direct',
+    confirm: 'upd-plugin',
+  });
+  assert.equal(direct.status, 200, JSON.stringify(direct.body));
+  assert.equal(direct.body.marker.installMode, 'direct');
+  const directDir = join(pluginsDir, 'upd-plugin');
+  const directMarker = JSON.parse(await readFile(join(directDir, MARKER_FILENAME), 'utf8'));
+  assert.deepEqual(direct.body.marker, directMarker);
+  assert.equal(directMarker.schemaVersion, 1);
+  assert.equal(directMarker.installedBy, 'minimax-plugin-marketplace');
+  assert.equal(directMarker.name, 'upd-plugin');
+  assert.equal(directMarker.version, '1.0.0');
+  assert.equal(directMarker.installMode, 'direct');
+  assert.equal(directMarker.sha256, fixtures.upd100.sha256);
+  assert.equal(new Date(directMarker.installedAt).toISOString(), directMarker.installedAt);
+  assert.deepEqual(directMarker.source, {
+    type: 'source',
+    sourceId: sourceUpdId,
+    sourceName: '更新源',
+    sourceUrl: httpBase + '/upd/minimax-plugin-bazaar.json',
+    entryName: 'upd-plugin',
+    version: '1.0.0',
+  });
+  assert.deepEqual(
+    (await readdir(pluginsDir)).filter((entry) => entry.startsWith('.marketplace-staging-')),
+    [],
+    'no staging residue after direct install',
+  );
+});
+
+test('installed scan reports managed marker, latestVersion and updateAvailable', async () => {
+  const { sourceUpdId, sourceMainId, pluginsDir } = state;
+  const sameDirect = await api('POST', '/api/install', {
+    sourceId: sourceUpdId,
+    name: 'same-plugin',
+    version: '1.0.0',
+    mode: 'direct',
+    confirm: 'same-plugin',
+  });
+  assert.equal(sameDirect.status, 200, JSON.stringify(sameDirect.body));
+
+  const externalDir = await writeFixturePlugin(pluginsDir, 'external-plugin', '9.9.9');
+  assert.equal(existsSync(join(externalDir, MARKER_FILENAME)), false);
+
+  const baseMarker = {
+    schemaVersion: 1,
+    installedBy: 'minimax-plugin-marketplace',
+    name: 'orphan-plugin',
+    version: '1.0.0',
+    installMode: 'direct',
+    installedAt: new Date().toISOString(),
+    sha256: 'a'.repeat(64),
+    source: {
+      type: 'source',
+      sourceId: 'missing-source',
+      sourceName: '缺失源',
+      sourceUrl: 'https://example.test/x.json',
+      entryName: 'orphan-plugin',
+      version: '1.0.0',
+    },
+  };
+  await writeFixturePlugin(pluginsDir, 'orphan-plugin', '1.0.0', baseMarker);
+  await writeFixturePlugin(pluginsDir, 'tampered-plugin', '1.0.0', {
+    ...baseMarker,
+    name: 'tampered-plugin',
+    installedBy: 'someone-else',
+  });
+  await writeFixturePlugin(pluginsDir, 'mismatch-plugin', '1.0.0', { ...baseMarker, name: 'other-name' });
+
+  const res = await api('GET', '/api/installed');
+  assert.equal(res.status, 200);
+  const byName = new Map(res.body.items.map((item) => [item.name, item]));
+
+  const demo = byName.get('demo-plugin');
+  assert.equal(demo.managed, true);
+  assert.equal(demo.marker.name, 'demo-plugin');
+  assert.equal(demo.marker.installMode, 'direct');
+  assert.equal(demo.marker.source.sourceId, sourceMainId);
+  assert.equal(demo.marker.source.sourceName, '测试主源');
+  assert.equal(demo.latestVersion, '1.1.0');
+  assert.equal(demo.updateAvailable, true);
+
+  const upd = byName.get('upd-plugin');
+  assert.equal(upd.managed, true);
+  assert.equal(upd.latestVersion, '2.0.0');
+  assert.equal(upd.updateAvailable, true);
+
+  const same = byName.get('same-plugin');
+  assert.equal(same.managed, true);
+  assert.equal(same.latestVersion, '1.0.0');
+  assert.equal(same.updateAvailable, false);
+
+  const external = byName.get('external-plugin');
+  assert.equal(external.managed, false);
+  assert.equal(external.marker, null);
+  assert.equal(external.latestVersion, null);
+  assert.equal(external.updateAvailable, null);
+
+  const orphan = byName.get('orphan-plugin');
+  assert.equal(orphan.managed, true);
+  assert.equal(orphan.marker.source.sourceId, 'missing-source');
+  assert.equal(orphan.latestVersion, null);
+  assert.equal(orphan.updateAvailable, null);
+
+  for (const name of ['tampered-plugin', 'mismatch-plugin']) {
+    const item = byName.get(name);
+    assert.equal(item.managed, false, name + ' with invalid or mismatched marker is external');
+    assert.equal(item.marker, null);
+    assert.equal(item.latestVersion, null);
+    assert.equal(item.updateAvailable, null);
+  }
+});
+
+test('uninstall moves managed plugin dir to trash and rejects external plugins', async () => {
+  const { pluginsDir, dataDir } = state;
+  const managed = await api('POST', '/api/uninstall', { name: 'same-plugin' });
+  assert.equal(managed.status, 200, JSON.stringify(managed.body));
+  assert.equal(managed.body.ok, true);
+  assert.equal(managed.body.name, 'same-plugin');
+  const trashDir = resolve(dataDir, 'trash');
+  assert.equal(dirname(resolve(managed.body.trashedTo)), trashDir);
+  assert.ok(basename(managed.body.trashedTo).startsWith('same-plugin-'));
+  assert.equal(existsSync(managed.body.trashedTo), true);
+  const trashedMarker = JSON.parse(await readFile(join(managed.body.trashedTo, MARKER_FILENAME), 'utf8'));
+  assert.equal(trashedMarker.name, 'same-plugin');
+  assert.equal(existsSync(join(pluginsDir, 'same-plugin')), false);
+
+  const afterUninstall = await api('GET', '/api/installed');
+  assert.equal(afterUninstall.body.items.some((item) => item.name === 'same-plugin'), false);
+
+  for (const name of ['external-plugin', 'tampered-plugin', 'mismatch-plugin']) {
+    const refused = await api('POST', '/api/uninstall', { name });
+    assert.equal(refused.status, 409, name);
+    assert.equal(refused.body.ok, false);
+    assert.equal(refused.body.error.code, 'not-managed');
+    assert.ok(refused.body.error.message.includes('不是由插件市场安装'), refused.body.error.message);
+    assert.equal(existsSync(join(pluginsDir, name)), true);
+  }
+
+  const orphan = await api('POST', '/api/uninstall', { name: 'orphan-plugin' });
+  assert.equal(orphan.status, 200, 'managed plugin with unavailable source can still be uninstalled');
+  assert.equal(existsSync(join(pluginsDir, 'orphan-plugin')), false);
+
+  const missing = await api('POST', '/api/uninstall', { name: 'no-such-plugin' });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.body.error.code, 'not-installed');
+
+  const invalid = await api('POST', '/api/uninstall', { name: '../evil' });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.error.code, 'invalid-name');
+});
+
+test('update replaces managed plugin, handles up-to-date, failures and rejections', async () => {
+  const { sourceUpdId, pluginsDir, dataDir, httpBase } = state;
+  const badInstall = await api('POST', '/api/install', {
+    sourceId: sourceUpdId,
+    name: 'badupd-plugin',
+    version: '1.0.0',
+    mode: 'direct',
+    confirm: 'badupd-plugin',
+  });
+  assert.equal(badInstall.status, 200, JSON.stringify(badInstall.body));
+  const badDir = join(pluginsDir, 'badupd-plugin');
+  const badMarkerBefore = await readFile(join(badDir, MARKER_FILENAME), 'utf8');
+  const badFailed = await api('POST', '/api/update', { name: 'badupd-plugin' });
+  assert.equal(badFailed.status, 400, JSON.stringify(badFailed.body));
+  assert.equal(badFailed.body.error.code, 'invalid-entry-path');
+  const badManifestAfter = JSON.parse(await readFile(join(badDir, '.minimax-plugin', 'plugin.json'), 'utf8'));
+  assert.equal(badManifestAfter.version, '1.0.0', 'old version remains after failed update');
+  assert.equal(await readFile(join(badDir, MARKER_FILENAME), 'utf8'), badMarkerBefore);
+  const trashAfterFail = existsSync(join(dataDir, 'trash')) ? await readdir(join(dataDir, 'trash')) : [];
+  assert.equal(trashAfterFail.some((entry) => entry.startsWith('badupd-plugin-')), false);
+  assert.deepEqual(
+    (await readdir(pluginsDir)).filter((entry) => entry.startsWith('.marketplace-staging-')),
+    [],
+    'staging cleaned after failed update',
+  );
+
+  const updated = await api('POST', '/api/update', { name: 'upd-plugin' });
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  assert.equal(updated.body.ok, true);
+  assert.equal(updated.body.updated, true);
+  assert.equal(updated.body.name, 'upd-plugin');
+  assert.equal(updated.body.fromVersion, '1.0.0');
+  assert.equal(updated.body.toVersion, '2.0.0');
+  const updDir = join(pluginsDir, 'upd-plugin');
+  const updMarker = JSON.parse(await readFile(join(updDir, MARKER_FILENAME), 'utf8'));
+  assert.deepEqual(updated.body.marker, updMarker);
+  assert.equal(updMarker.version, '2.0.0');
+  assert.equal(updMarker.installMode, 'direct');
+  assert.equal(updMarker.sha256, fixtures.upd200.sha256);
+  assert.equal(new Date(updMarker.installedAt).toISOString(), updMarker.installedAt);
+  assert.deepEqual(updMarker.source, {
+    type: 'source',
+    sourceId: sourceUpdId,
+    sourceName: '更新源',
+    sourceUrl: httpBase + '/upd/minimax-plugin-bazaar.json',
+    entryName: 'upd-plugin',
+    version: '2.0.0',
+  });
+  const updManifest = JSON.parse(await readFile(join(updDir, '.minimax-plugin', 'plugin.json'), 'utf8'));
+  assert.equal(updManifest.version, '2.0.0');
+  const trashNames = await readdir(join(dataDir, 'trash'));
+  const updTrash = trashNames.find((entry) => entry.startsWith('upd-plugin-'));
+  assert.ok(updTrash, 'old plugin dir moved to trash');
+  const oldManifest = JSON.parse(await readFile(join(dataDir, 'trash', updTrash, '.minimax-plugin', 'plugin.json'), 'utf8'));
+  assert.equal(oldManifest.version, '1.0.0');
+  assert.deepEqual(
+    (await readdir(pluginsDir)).filter((entry) => entry.startsWith('.marketplace-staging-')),
+    [],
+    'no staging residue after update',
+  );
+
+  const upToDate = await api('POST', '/api/update', { name: 'upd-plugin' });
+  assert.equal(upToDate.status, 200);
+  assert.equal(upToDate.body.ok, true);
+  assert.equal(upToDate.body.upToDate, true);
+  assert.equal(upToDate.body.version, '2.0.0');
+  assert.equal(upToDate.body.updated, undefined);
+
+  const installedAfter = await api('GET', '/api/installed');
+  const updItem = installedAfter.body.items.find((item) => item.name === 'upd-plugin');
+  assert.equal(updItem.version, '2.0.0');
+  assert.equal(updItem.latestVersion, '2.0.0');
+  assert.equal(updItem.updateAvailable, false);
+
+  for (const name of ['external-plugin', 'tampered-plugin']) {
+    const refused = await api('POST', '/api/update', { name });
+    assert.equal(refused.status, 409, name);
+    assert.equal(refused.body.error.code, 'not-managed');
+    assert.ok(refused.body.error.message.includes('不是由插件市场安装'), refused.body.error.message);
+  }
+  const missing = await api('POST', '/api/update', { name: 'no-such-plugin' });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.body.error.code, 'not-installed');
+
+  const ghostMarker = {
+    schemaVersion: 1,
+    installedBy: 'minimax-plugin-marketplace',
+    name: 'ghost-missing',
+    version: '1.0.0',
+    installMode: 'direct',
+    installedAt: new Date().toISOString(),
+    sha256: 'b'.repeat(64),
+    source: {
+      type: 'source',
+      sourceId: 'missing-source',
+      sourceName: '缺失源',
+      sourceUrl: 'https://example.test/x.json',
+      entryName: 'ghost-missing',
+      version: '1.0.0',
+    },
+  };
+  await writeFixturePlugin(pluginsDir, 'ghost-missing', '1.0.0', ghostMarker);
+  const noSource = await api('POST', '/api/update', { name: 'ghost-missing' });
+  assert.equal(noSource.status, 409);
+  assert.equal(noSource.body.error.code, 'source-unavailable');
+
+  await writeFixturePlugin(pluginsDir, 'ghost-entry', '1.0.0', {
+    ...ghostMarker,
+    name: 'ghost-entry',
+    source: {
+      type: 'source',
+      sourceId: sourceUpdId,
+      sourceName: '更新源',
+      sourceUrl: httpBase + '/upd/minimax-plugin-bazaar.json',
+      entryName: 'ghost-entry',
+      version: '1.0.0',
+    },
+  });
+  const noEntry = await api('POST', '/api/update', { name: 'ghost-entry' });
+  assert.equal(noEntry.status, 409);
+  assert.equal(noEntry.body.error.code, 'source-unavailable');
+});
+
+test('update and installed scan respect the effective source state', async () => {
+  const { sourceUpdId, httpBase } = state;
+  const disabled = await api('POST', '/api/sources/' + encodeURIComponent(sourceUpdId) + '/enable', { enabled: false });
+  assert.equal(disabled.status, 200, JSON.stringify(disabled.body));
+  try {
+    const res = await api('POST', '/api/update', { name: 'upd-plugin' });
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'source-disabled');
+    const installed = await api('GET', '/api/installed');
+    const upd = installed.body.items.find((item) => item.name === 'upd-plugin');
+    assert.equal(upd.latestVersion, null, 'disabled source is skipped by the installed scan');
+    assert.equal(upd.updateAvailable, null);
+  } finally {
+    const reenabled = await api('POST', '/api/sources/' + encodeURIComponent(sourceUpdId) + '/enable', { enabled: true });
+    assert.equal(reenabled.status, 200);
+  }
+
+  // 被已启用订阅源子仓库覆盖的独立源：更新检测应读取子源最新索引，而不是独立源的旧缓存。
+  const rawPath = '/acme/alpha-repo/HEAD/minimax-plugin-bazaar.json';
+  const originalRaw = githubRawRoutes.get(rawPath);
+  const listCountPath = '/lists/minimax-plugin-repo-list.txt';
+  const listCountBefore = listFetchCounts[listCountPath];
+  let independentId = null;
+  let listSourceId = null;
+  try {
+    const independent = await api('POST', '/api/sources', { url: 'https://github.com/acme/alpha-repo' });
+    assert.equal(independent.status, 200, JSON.stringify(independent.body));
+    independentId = independent.body.source.id;
+    const installedAlpha = await api('POST', '/api/install', {
+      sourceId: independentId,
+      name: 'alpha-plugin',
+      version: '1.0.0',
+      mode: 'direct',
+      confirm: 'alpha-plugin',
+    });
+    assert.equal(installedAlpha.status, 200, JSON.stringify(installedAlpha.body));
+
+    const listAdded = await api('POST', '/api/sources', { url: httpBase + '/lists/minimax-plugin-repo-list.txt' });
+    assert.equal(listAdded.status, 200, JSON.stringify(listAdded.body));
+    listSourceId = listAdded.body.source.id;
+    const listed = await api('GET', '/api/sources');
+    assert.equal(
+      listed.body.sources.some((source) => source.id === independentId),
+      false,
+      'covered independent source is hidden from the source list',
+    );
+
+    const originalIndex = JSON.parse(originalRaw.body);
+    originalIndex.plugins['alpha-plugin'].releases['1.1.0'] = {
+      ...originalIndex.plugins['alpha-plugin'].releases['1.0.0'],
+    };
+    githubRawRoutes.set(rawPath, { status: 200, body: JSON.stringify(originalIndex) });
+    const refreshed = await api('POST', '/api/sources/' + encodeURIComponent(listSourceId) + '/refresh');
+    assert.equal(refreshed.status, 200, JSON.stringify(refreshed.body));
+
+    const installed = await api('GET', '/api/installed');
+    const alpha = installed.body.items.find((item) => item.name === 'alpha-plugin');
+    assert.equal(alpha.latestVersion, '1.1.0', 'latest version comes from the covering subscription child');
+    assert.equal(alpha.updateAvailable, true);
+  } finally {
+    if (githubRawRoutes.has(rawPath) && originalRaw) githubRawRoutes.set(rawPath, originalRaw);
+    // 该计数由其它套件断言，恢复本次测试前的值。
+    if (listCountBefore === undefined) delete listFetchCounts[listCountPath];
+    else listFetchCounts[listCountPath] = listCountBefore;
+    const uninstall = await api('POST', '/api/uninstall', { name: 'alpha-plugin' });
+    assert.ok([200, 404].includes(uninstall.status), JSON.stringify(uninstall.body));
+    if (listSourceId) await api('DELETE', '/api/sources/' + encodeURIComponent(listSourceId));
+    if (independentId) await api('DELETE', '/api/sources/' + encodeURIComponent(independentId));
+  }
+});
+
+function managedMarker({ name, version, sourceId, sourceUrl, entryName }) {
+  return {
+    schemaVersion: 1,
+    installedBy: 'minimax-plugin-marketplace',
+    name,
+    version,
+    installMode: 'direct',
+    installedAt: new Date().toISOString(),
+    sha256: 'c'.repeat(64),
+    source: { type: 'source', sourceId, sourceName: '旧独立源', sourceUrl, entryName, version },
+  };
+}
+
+test('installed scan and update fall back to marker sourceUrl when sourceId is stale', async () => {
+  const { httpBase, pluginsDir } = state;
+  // 该计数由 repo-list-sources 套件断言，须在新增订阅源前捕获，并在 finally 中恢复。
+  const listCountPath = '/lists/minimax-plugin-repo-list.txt';
+  const listCountBefore = listFetchCounts[listCountPath];
+  const listAdded = await api('POST', '/api/sources', { url: httpBase + '/lists/minimax-plugin-repo-list.txt' });
+  assert.equal(listAdded.status, 200, JSON.stringify(listAdded.body));
+  const listSourceId = listAdded.body.source.id;
+  const sourcesRes = await api('GET', '/api/sources');
+  const listSource = sourcesRes.body.sources.find((source) => source.id === listSourceId);
+  const alphaChild = listSource?.children?.find((child) => child.repoUrl === 'https://github.com/acme/alpha-repo');
+  assert.ok(alphaChild, 'subscription child for acme/alpha-repo exists');
+  const rawPath = '/acme/alpha-repo/HEAD/minimax-plugin-bazaar.json';
+  const originalRaw = githubRawRoutes.get(rawPath);
+  const staleId = 'stale00000000';
+  try {
+    await writeFixturePlugin(
+      pluginsDir,
+      'alpha-plugin',
+      '1.0.0',
+      managedMarker({
+        name: 'alpha-plugin',
+        version: '1.0.0',
+        sourceId: staleId,
+        sourceUrl: 'https://github.com/acme/alpha-repo',
+        entryName: 'alpha-plugin',
+      }),
+    );
+    const scan = await api('GET', '/api/installed');
+    const item = scan.body.items.find((entry) => entry.name === 'alpha-plugin');
+    assert.equal(item.managed, true);
+    assert.equal(item.latestVersion, '1.0.0', 'stale sourceId falls back to the subscription child index');
+    assert.equal(item.updateAvailable, false);
+
+    const upToDate = await api('POST', '/api/update', { name: 'alpha-plugin' });
+    assert.equal(upToDate.status, 200, JSON.stringify(upToDate.body));
+    assert.equal(upToDate.body.upToDate, true, 'update resolves the fallback source instead of source-unavailable');
+
+    // 子仓库索引出现新版本 -> 扫描与更新都能看到
+    const originalIndex = JSON.parse(originalRaw.body);
+    originalIndex.plugins['alpha-plugin'].releases['1.1.0'] = {
+      ...originalIndex.plugins['alpha-plugin'].releases['1.0.0'],
+    };
+    githubRawRoutes.set(rawPath, { status: 200, body: JSON.stringify(originalIndex) });
+    const refreshed = await api('POST', '/api/sources/' + encodeURIComponent(listSourceId) + '/refresh');
+    assert.equal(refreshed.status, 200, JSON.stringify(refreshed.body));
+    const scanNew = await api('GET', '/api/installed');
+    const newItem = scanNew.body.items.find((entry) => entry.name === 'alpha-plugin');
+    assert.equal(newItem.latestVersion, '1.1.0');
+    assert.equal(newItem.updateAvailable, true);
+
+    // 匹配到的子仓库被停用 -> 扫描不给更新，更新报 source-disabled
+    const disabled = await api('POST', '/api/sources/' + encodeURIComponent(alphaChild.id) + '/enable', {
+      enabled: false,
+    });
+    assert.equal(disabled.status, 200, JSON.stringify(disabled.body));
+    const scanDisabled = await api('GET', '/api/installed');
+    const disabledItem = scanDisabled.body.items.find((entry) => entry.name === 'alpha-plugin');
+    assert.equal(disabledItem.latestVersion, null);
+    assert.equal(disabledItem.updateAvailable, null);
+    const updateDisabled = await api('POST', '/api/update', { name: 'alpha-plugin' });
+    assert.equal(updateDisabled.status, 400, JSON.stringify(updateDisabled.body));
+    assert.equal(updateDisabled.body.error.code, 'source-disabled');
+    const reenabled = await api('POST', '/api/sources/' + encodeURIComponent(alphaChild.id) + '/enable', {
+      enabled: true,
+    });
+    assert.equal(reenabled.status, 200, JSON.stringify(reenabled.body));
+
+    // sourceId 与 sourceUrl 都匹配不到 -> 保持旧语义
+    await writeFixturePlugin(
+      pluginsDir,
+      'stale-miss-plugin',
+      '1.0.0',
+      managedMarker({
+        name: 'stale-miss-plugin',
+        version: '1.0.0',
+        sourceId: staleId,
+        sourceUrl: 'https://github.com/acme/not-subscribed',
+        entryName: 'alpha-plugin',
+      }),
+    );
+    const scanMiss = await api('GET', '/api/installed');
+    const missItem = scanMiss.body.items.find((entry) => entry.name === 'stale-miss-plugin');
+    assert.equal(missItem.latestVersion, null);
+    assert.equal(missItem.updateAvailable, null);
+    const updateMiss = await api('POST', '/api/update', { name: 'stale-miss-plugin' });
+    assert.equal(updateMiss.status, 409, JSON.stringify(updateMiss.body));
+    assert.equal(updateMiss.body.error.code, 'source-unavailable');
+  } finally {
+    if (originalRaw) githubRawRoutes.set(rawPath, originalRaw);
+    if (listCountBefore === undefined) delete listFetchCounts[listCountPath];
+    else listFetchCounts[listCountPath] = listCountBefore;
+    await api('POST', '/api/sources/' + encodeURIComponent(alphaChild.id) + '/enable', { enabled: true });
+    await api('DELETE', '/api/sources/' + encodeURIComponent(listSourceId));
+    for (const name of ['alpha-plugin', 'stale-miss-plugin']) {
+      const removed = await api('POST', '/api/uninstall', { name });
+      assert.ok([200, 404].includes(removed.status), name + ': ' + JSON.stringify(removed.body));
+    }
+  }
+});

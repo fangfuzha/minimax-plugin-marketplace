@@ -1,9 +1,10 @@
 import { lstat, mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MarketplaceError } from './errors.mjs';
+import { LOG_DIR_NAME } from './log-service.mjs';
 
-export const STORAGE_TARGET_KEYS = Object.freeze(['data', 'downloads', 'cache', 'inbox', 'tmp', 'trash', 'plugins']);
-export const CLEARABLE_STORAGE_TARGETS = Object.freeze(['cache', 'downloads', 'trash', 'tmp', 'inbox']);
+export const STORAGE_TARGET_KEYS = Object.freeze(['data', 'downloads', 'cache', 'logs', 'inbox', 'tmp', 'trash', 'plugins']);
+export const CLEARABLE_STORAGE_TARGETS = Object.freeze(['cache', 'downloads', 'trash', 'tmp', 'inbox', 'logs']);
 
 const MAX_MEASURE_ENTRIES = 20_000;
 const MAX_MEASURE_DEPTH = 32;
@@ -13,6 +14,7 @@ export function resolveStorageDirs({ dataDir, pluginsDir }) {
     data: dataDir,
     downloads: join(dataDir, 'downloads'),
     cache: join(dataDir, 'cache'),
+    logs: join(dataDir, LOG_DIR_NAME),
     inbox: join(dataDir, 'inbox'),
     tmp: join(dataDir, 'tmp'),
     trash: join(dataDir, 'trash'),

@@ -1,14 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { api, apiRaw, state } from '../fixtures/marketplace-server.mjs';
 
 test('health, static client routes and path traversal protection', async () => {
-  const { marketplaceBase, pluginsDir, dataDir } = state;
+  const { marketplaceBase, pluginsDir, dataDir, packageRoot } = state;
   assert.equal(marketplaceBase.startsWith('http://127.0.0.1:'), true);
+  const manifest = JSON.parse(await readFile(join(packageRoot, '.minimax-plugin', 'plugin.json'), 'utf8'));
   const health = await api('GET', '/api/health');
   assert.equal(health.status, 200);
   assert.equal(health.body.ok, true);
-  assert.equal(health.body.version, '1.2.0');
+  assert.equal(health.body.version, manifest.version);
   assert.equal(health.body.pluginsDir, pluginsDir);
   assert.equal(health.body.dataDir, dataDir);
 

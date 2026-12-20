@@ -52,8 +52,12 @@ async function refreshMarketUpdateStatus(options) {
   ui.marketUpdate.checking = true;
   try {
     var res = await apiFetch('/api/self-update/check', { method: 'POST' });
+    var check = res && typeof res === 'object' ? res : null;
     // A 200 response can still describe a failed check; throttle those too without touching availability.
-    if (!applyMarketUpdate(res && typeof res === 'object' ? res : null)) ui.marketUpdate.checkedAt = Date.now();
+    if (!applyMarketUpdate(check)) ui.marketUpdate.checkedAt = Date.now();
+    // With auto self-update on, the server applies the update during the check. Remember its outcome for
+    // the settings page; the background check stays silent and the top-level result already cleared the dot.
+    if (check && check.autoUpdate && typeof check.autoUpdate === 'object') ui.selfUpdateResult = check.autoUpdate;
     return true;
   } catch (err) {
     // Record the attempt so focus/visibility events stay throttled, but keep the last known availability.
@@ -266,6 +270,12 @@ function toggleSettingBoolean(key, next) {
       if (key === 'autoCleanDownloads') ui.settingsNotices.storage = 'settings.saved';
       else ui.settingsNotices.sync = 'settings.saved';
     }
+  }).then(function (saved) {
+    // Enabling auto self-update takes effect immediately: check now so a new release is applied right away.
+    if (saved && key === 'selfUpdateEnabled' && next === true) {
+      return runSelfUpdateCheck().then(function () { return saved; });
+    }
+    return saved;
   });
 }
 
@@ -287,8 +297,7 @@ async function runSyncNow() {
         sourcesRefreshed: body && typeof body.sourcesRefreshed === 'number' ? body.sourcesRefreshed : 0,
         sourcesFailed: body && typeof body.sourcesFailed === 'number' ? body.sourcesFailed : 0,
         updatedPlugins: updatedPlugins,
-        errors: errors,
-        selfUpdate: body ? body.selfUpdate || null : null
+        errors: errors
       },
       running: false
     };
@@ -299,10 +308,6 @@ async function runSyncNow() {
       errors: errors.length,
       firstError: errors.length > 0 ? errors[0] : null
     };
-    if (body && body.selfUpdate && body.selfUpdate.updated === true) {
-      clearMarketUpdate();
-      renderUpdateIndicators();
-    }
     if (typeof hooks.refreshAfterSync === 'function') {
       try { await hooks.refreshAfterSync(); } catch (e) { /* ignore refresh errors */ }
     }
@@ -332,6 +337,15 @@ async function runSelfUpdateCheck() {
     clearFieldError('selfUpdateCheck');
     if (ui.selfUpdateCheck && ui.selfUpdateCheck.ok === true && !ui.selfUpdateCheck.error) {
       applyMarketUpdate(ui.selfUpdateCheck);
+    }
+    // An auto-update attempt rides along with the check: keep its report and refresh the views it changed.
+    if (ui.selfUpdateCheck && ui.selfUpdateCheck.autoUpdate && typeof ui.selfUpdateCheck.autoUpdate === 'object') {
+      ui.selfUpdateResult = ui.selfUpdateCheck.autoUpdate;
+      if (ui.selfUpdateResult.ok === true && ui.selfUpdateResult.updated === true) {
+        await refreshAbout();
+        await refreshSettings();
+        await refreshStorage();
+      }
     }
     return true;
   } catch (err) {
@@ -432,40 +446,31 @@ async function clearStorageTarget(target) {
   }
 }
 
-async function openRepo() {
-  if (ui.aboutBusy) return false;
-  ui.aboutBusy = true;
-  ui.aboutReport = null;
+// Shared flow for the about/repo and self-update links: one busy flag and one report slot each.
+async function runOpenRepoAction(busyKey, reportKey) {
+  if (ui[busyKey]) return false;
+  ui[busyKey] = true;
+  ui[reportKey] = null;
   rerender();
   try {
     await apiFetch('/api/open-repo', { method: 'POST' });
-    ui.aboutReport = { kind: 'opened' };
+    ui[reportKey] = { kind: 'opened' };
     return true;
   } catch (err) {
-    ui.aboutReport = { kind: 'open-error', reason: reasonFrom(err) };
+    ui[reportKey] = { kind: 'open-error', reason: reasonFrom(err) };
     return false;
   } finally {
-    ui.aboutBusy = false;
+    ui[busyKey] = false;
     rerender();
   }
 }
 
-async function openSelfUpdateUrl() {
-  if (ui.selfUpdateLinkBusy) return false;
-  ui.selfUpdateLinkBusy = true;
-  ui.selfUpdateLinkReport = null;
-  rerender();
-  try {
-    await apiFetch('/api/open-repo', { method: 'POST' });
-    ui.selfUpdateLinkReport = { kind: 'opened' };
-    return true;
-  } catch (err) {
-    ui.selfUpdateLinkReport = { kind: 'open-error', reason: reasonFrom(err) };
-    return false;
-  } finally {
-    ui.selfUpdateLinkBusy = false;
-    rerender();
-  }
+function openRepo() {
+  return runOpenRepoAction('aboutBusy', 'aboutReport');
+}
+
+function openSelfUpdateUrl() {
+  return runOpenRepoAction('selfUpdateLinkBusy', 'selfUpdateLinkReport');
 }
 
 export {

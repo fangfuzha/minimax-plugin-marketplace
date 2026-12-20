@@ -1,6 +1,6 @@
 // Reusable custom dropdown picker shared by the market filters and settings selects.
 import { ui } from './state.js';
-import { $, esc } from './dom.js';
+import { $, esc, nextNavIndex } from './dom.js';
 import { ICONS } from './icons.js';
 
 
@@ -192,10 +192,8 @@ function handlePickerKey(event) {
     if (typeof event.preventDefault === 'function') event.preventDefault();
     var idx = options.indexOf(target);
     if (idx === -1) idx = 0;
-    if (event.key === 'ArrowDown') idx = (idx + 1) % options.length;
-    else if (event.key === 'ArrowUp') idx = (idx - 1 + options.length) % options.length;
-    else if (event.key === 'Home') idx = 0;
-    else idx = options.length - 1;
+    idx = nextNavIndex(event.key, idx, options.length);
+    if (idx === -1) return false;
     if (options[idx] && typeof options[idx].focus === 'function') options[idx].focus();
     return true;
   }

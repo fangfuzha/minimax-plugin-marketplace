@@ -13,6 +13,29 @@ function parseLimit(raw) {
   return value;
 }
 
+const MAX_LOG_OFFSET = 100000;
+const MAX_LOG_QUERY_LENGTH = 128;
+
+function parseOffset(raw) {
+  if (raw === null || raw === undefined || raw === '') return 0;
+  if (!/^\d+$/.test(raw)) throw new MarketplaceError('invalid-log-query', 'offset 必须是 0..' + MAX_LOG_OFFSET + ' 的整数', 400);
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0 || value > MAX_LOG_OFFSET) {
+    throw new MarketplaceError('invalid-log-query', 'offset 必须是 0..' + MAX_LOG_OFFSET + ' 的整数', 400);
+  }
+  return value;
+}
+
+function parseQuery(raw) {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > MAX_LOG_QUERY_LENGTH) {
+    throw new MarketplaceError('invalid-log-query', 'q 最多 ' + MAX_LOG_QUERY_LENGTH + ' 个字符', 400);
+  }
+  return trimmed;
+}
+
 function parseLevel(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
   if (!LOG_LEVELS.includes(raw)) throw new MarketplaceError('invalid-log-query', 'level 仅支持 info/warn/error', 400);
@@ -29,10 +52,17 @@ function parseCategory(raw) {
 export function registerLogRoutes(router) {
   router.get(exact('/api/logs'), async ({ response, url, options }) => {
     const limit = parseLimit(url.searchParams.get('limit'));
+    const offset = parseOffset(url.searchParams.get('offset'));
     const level = parseLevel(url.searchParams.get('level'));
     const category = parseCategory(url.searchParams.get('category'));
-    const result = options.logs.list({ limit, level, category });
-    sendJson(response, 200, { ok: true, entries: result.entries, total: result.total });
+    const q = parseQuery(url.searchParams.get('q'));
+    const result = options.logs.list({ limit, offset, level, category, q });
+    const summary = typeof options.logs.summary === 'function'
+      ? options.logs.summary()
+      : { storeTotal: typeof options.logs.count === 'function' ? options.logs.count() : result.total, categories: [] };
+    const storeTotal = Number.isInteger(summary?.storeTotal) ? summary.storeTotal : result.total;
+    const categories = Array.isArray(summary?.categories) ? summary.categories : [];
+    sendJson(response, 200, { ok: true, entries: result.entries, total: result.total, storeTotal, categories });
   });
 
   router.post(exact('/api/logs/clear'), async ({ request, response, options }) => {

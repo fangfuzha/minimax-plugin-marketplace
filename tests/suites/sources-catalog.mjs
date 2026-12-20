@@ -262,6 +262,20 @@ test('plugin README endpoint: fetch, limits and URL safety', async () => {
     const fileOk = await api('GET', '/api/plugin/' + fileSourceId + '/file-readme-plugin/readme');
     assert.equal(fileOk.status, 200, JSON.stringify(fileOk.body));
     assert.ok(fileOk.body.content.includes('# File Readme'));
+
+    // Successful README reads are not logged; failures are (with a sanitized reason).
+    const readmeLogs = await api('GET', '/api/logs?category=catalog&limit=500');
+    assert.equal(readmeLogs.status, 200, JSON.stringify(readmeLogs.body));
+    const readmeEntries = readmeLogs.body.entries.filter((entry) => entry.message.startsWith('readme'));
+    assert.equal(
+      readmeEntries.some((entry) => entry.message === 'readme fetched'),
+      false,
+      'successful README reads are not logged',
+    );
+    const readmeFailure = readmeEntries.find((entry) => entry.message === 'readme fetch failed');
+    assert.ok(readmeFailure, 'failed README reads are logged');
+    assert.equal(readmeFailure.meta.code, 'readme-fetch-failed');
+    assert.equal(typeof readmeFailure.meta.reason, 'string');
   } finally {
     await api('DELETE', '/api/sources/' + sourceId);
     await api('DELETE', '/api/sources/' + fileSourceId);

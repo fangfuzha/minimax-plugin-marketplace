@@ -8,6 +8,7 @@ export const MAX_GITHUB_PROXY_URL_LENGTH = 2048;
 export const MAX_GITHUB_PROXY_URLS = 16;
 export const MAX_GITHUB_TOKEN_LENGTH = 512;
 export const MAX_SYNC_INTERVAL_MINUTES = 10080;
+export const DEFAULT_SYNC_INTERVAL_MINUTES = 15;
 
 // 默认 GitHub 加速源：仅在用户从未自定义过加速源时生效（见 githubProxyUrlsCustomized）。
 export const DEFAULT_GITHUB_PROXY_URLS = Object.freeze(['https://gh-proxy.com/']);
@@ -19,7 +20,8 @@ export function defaultSettings() {
     githubProxyUrlsCustomized: false,
     githubToken: '',
     autoCleanDownloads: false,
-    autoSyncIntervalMinutes: 0,
+    autoSyncIntervalMinutes: DEFAULT_SYNC_INTERVAL_MINUTES,
+    autoSyncIntervalCustomized: false,
     autoUpdateInstalled: true,
     selfUpdateEnabled: false,
     selfUpdateUrl: DEFAULT_SELF_UPDATE_URL,
@@ -155,8 +157,25 @@ export function normalizeStoredSettings(raw) {
   for (const key of ['autoCleanDownloads', 'autoUpdateInstalled', 'selfUpdateEnabled']) {
     if (typeof raw[key] === 'boolean') out[key] = raw[key];
   }
-  if (Number.isInteger(raw.autoSyncIntervalMinutes) && raw.autoSyncIntervalMinutes >= 0 && raw.autoSyncIntervalMinutes <= MAX_SYNC_INTERVAL_MINUTES) {
+  // 自动同步间隔迁移：显式标记过的设置（含显式 0 关闭）原样保留；旧文件中的
+  // 正整数视为用户自定义；旧默认 0 或非法值迁移为新的默认间隔。
+  if (raw.autoSyncIntervalCustomized === true) {
+    const stored = raw.autoSyncIntervalMinutes;
+    out.autoSyncIntervalMinutes =
+      Number.isInteger(stored) && stored >= 0 && stored <= MAX_SYNC_INTERVAL_MINUTES
+        ? stored
+        : DEFAULT_SYNC_INTERVAL_MINUTES;
+    out.autoSyncIntervalCustomized = true;
+  } else if (
+    Number.isInteger(raw.autoSyncIntervalMinutes) &&
+    raw.autoSyncIntervalMinutes >= 1 &&
+    raw.autoSyncIntervalMinutes <= MAX_SYNC_INTERVAL_MINUTES
+  ) {
     out.autoSyncIntervalMinutes = raw.autoSyncIntervalMinutes;
+    out.autoSyncIntervalCustomized = true;
+  } else {
+    out.autoSyncIntervalMinutes = DEFAULT_SYNC_INTERVAL_MINUTES;
+    out.autoSyncIntervalCustomized = false;
   }
   // 自我更新地址固定为官方仓库：忽略历史存储中的自定义值（含非法值）。
   out.selfUpdateUrl = DEFAULT_SELF_UPDATE_URL;
@@ -238,6 +257,7 @@ export class SettingsStore {
         );
       }
       next.autoSyncIntervalMinutes = value;
+      next.autoSyncIntervalCustomized = true;
     }
     // selfUpdateUrl 固定为官方仓库，不接受 API 修改（旧客户端传入时静默忽略）。
     next.selfUpdateUrl = DEFAULT_SELF_UPDATE_URL;

@@ -75,7 +75,6 @@ export async function start(context) {
     logger,
     logs,
     signal: internalAbort.signal,
-    selfUpdateUrl,
   });
   await syncService.load();
   syncService.reschedule();

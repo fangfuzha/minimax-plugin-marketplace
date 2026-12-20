@@ -3,7 +3,7 @@ import { MarketplaceError } from '../errors.mjs';
 import { decodeSegment, sendJson } from '../http.mjs';
 import { inboxForPlugin } from '../inbox.mjs';
 import { scanInstalledPlugins } from '../installed.mjs';
-import { logErrorCode, logEvent } from '../log-service.mjs';
+import { logErrorCode, logErrorReason, logEvent } from '../log-service.mjs';
 import { stripBom } from '../paths.mjs';
 import { exact, regex } from '../router.mjs';
 import { fetchText } from '../source-url.mjs';
@@ -52,7 +52,7 @@ function assertReadmeUrl(raw, sourceUrl) {
 async function readPluginReadme(options, sourceId, name) {
   const { source, plugin } = await resolvePluginEntry(options.store, sourceId, name);
   if (!plugin.readmeUrl) throw new MarketplaceError('readme-not-found', '该插件未提供 README', 404);
-  const target = assertReadmeUrl(plugin.readmeUrl, source.url);
+  assertReadmeUrl(plugin.readmeUrl, source.url);
   try {
     const fetched = await fetchText(plugin.readmeUrl, {
       timeoutMs: README_TIMEOUT_MS,
@@ -61,19 +61,14 @@ async function readPluginReadme(options, sourceId, name) {
       tooLargeCode: 'readme-fetch-failed',
       settings: options.settingsStore,
     });
-    const content = stripBom(fetched.text);
-    await logEvent(options.logs, 'info', 'catalog', 'readme fetched', {
-      sourceId,
-      name,
-      host: target.protocol === 'file:' ? 'file' : target.hostname,
-      bytes: Buffer.byteLength(content, 'utf8'),
-    });
-    return { url: plugin.readmeUrl, content };
+    // Successful README reads are high-frequency; only failures are logged.
+    return { url: plugin.readmeUrl, content: stripBom(fetched.text) };
   } catch (err) {
     await logEvent(options.logs, 'warn', 'catalog', 'readme fetch failed', {
       sourceId,
       name,
       code: logErrorCode(err),
+      reason: logErrorReason(err),
     });
     if (err instanceof MarketplaceError && err.code === 'readme-fetch-failed') throw err;
     throw new MarketplaceError('readme-fetch-failed', '拉取 README 失败: ' + (err?.message ?? err), 502);

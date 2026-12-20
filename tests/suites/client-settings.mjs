@@ -80,7 +80,7 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
       githubProxyUrls: [],
       githubTokenConfigured: false,
       autoCleanDownloads: false,
-      autoSyncIntervalMinutes: 0,
+      autoSyncIntervalMinutes: 15,
       autoUpdateInstalled: true,
       selfUpdateEnabled: false,
       selfUpdateUrl: repoUrl,
@@ -90,6 +90,7 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
       { key: 'data', path: 'C:/data', exists: true, fileCount: 2, sizeBytes: 2048 },
       { key: 'downloads', path: 'C:/data/downloads', exists: true, fileCount: 1, sizeBytes: 1024 },
       { key: 'cache', path: 'C:/data/cache', exists: true, fileCount: 3, sizeBytes: 4096 },
+      { key: 'logs', path: 'C:/data/logs', exists: true, fileCount: 1, sizeBytes: 123 },
       { key: 'inbox', path: 'C:/data/inbox', exists: true, fileCount: 0, sizeBytes: 0 },
       { key: 'tmp', path: 'C:/data/tmp', exists: true, fileCount: 1, sizeBytes: 10 },
       { key: 'trash', path: 'C:/data/trash', exists: true, fileCount: 1, sizeBytes: 20 },
@@ -149,7 +150,7 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
           ok: true,
           name: 'minimax-plugin-marketplace',
           displayName: '插件市场',
-          version: '1.2.0',
+          version: '1.3.0',
           description: '第三方插件市场：添加多个市场源，浏览、校验并安装插件包。',
           repoUrl,
         });
@@ -166,7 +167,6 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
           sourcesFailed: 0,
           updatedPlugins: [{ name: 'demo', fromVersion: '1.0.0', toVersion: '2.0.0' }],
           errors: [],
-          selfUpdate: { checked: false, updated: false, fromVersion: null, toVersion: null },
         };
         syncSummary = { lastSyncAt: syncedAt, lastResult: result, running: false };
         return jsonResponse(200, result);
@@ -188,8 +188,8 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
 
     await actions.loadSettingsBundle();
     assert.equal(ui.settingsData.githubTokenConfigured, false);
-    assert.equal(ui.settingsStorage.dirs.length, 7);
-    assert.equal(ui.settingsAbout.version, '1.2.0');
+    assert.equal(ui.settingsStorage.dirs.length, 8);
+    assert.equal(ui.settingsAbout.version, '1.3.0');
     assert.ok(renders > 0, 'settings rerendered during load');
     assert.ok(network.networkSectionHtml().includes('data-settings-section="network"') && network.networkSectionHtml().includes('GitHub Token'));
     const syncPickerHtml = sync.syncSectionHtml();
@@ -298,12 +298,16 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
     assert.equal(ui.settingsErrors.selfUpdateCheck, undefined, 'silent check never records a settings error');
     selfUpdateCheckResponse = { ok: true, currentVersion: '1.18.0', latestVersion: '1.30.0', updateAvailable: true, error: null };
 
-    // Manual sync reports summary and refreshes views; 409 maps to busy message.
+    // Manual sync reports summary and refreshes views; it no longer runs or reports a self-update; 409 maps to busy message.
+    ui.marketUpdate.updateAvailable = true;
     await actions.runSyncNow();
     assert.equal(refreshAfterSyncCalls, 1);
     assert.equal(ui.syncReport.sourcesRefreshed, 2);
     assert.equal(ui.syncReport.updatedPlugins, 1);
     assert.equal(ui.syncError, null);
+    assert.equal(ui.settingsSync.lastResult.selfUpdate, undefined, 'sync result carries no self-update field');
+    assert.equal(ui.marketUpdate.updateAvailable, true, 'sync never clears the update dot');
+    ui.marketUpdate.updateAvailable = false;
     const syncHtml = sync.syncSectionHtml();
     assert.ok(syncHtml.includes('role="status"') && syncHtml.includes('已同步'));
     nextHandler = function () {
@@ -344,10 +348,14 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
 
     // Storage open/clear and whitelist rendering.
     const storageHtml = storage.storageSectionHtml();
-    assert.equal((storageHtml.match(/data-action="storage-open"/g) || []).length, 7, 'all storage targets can be opened');
-    assert.equal((storageHtml.match(/data-action="storage-clear"/g) || []).length, 5, 'clearable storage targets (including the preview directory) show clear');
+    assert.equal((storageHtml.match(/data-action="storage-open"/g) || []).length, 8, 'all storage targets can be opened');
+    assert.equal((storageHtml.match(/data-action="storage-clear"/g) || []).length, 6, 'clearable storage targets (including the preview directory and logs) show clear');
     assert.ok(storageHtml.includes('data-action="storage-clear" data-target="inbox"'), 'preview directory row offers clear');
     assert.ok(storageHtml.includes('>预览目录</span>'), 'preview directory row uses the new label');
+    assert.ok(storageHtml.includes('data-action="storage-open" data-target="logs"'), 'logs row can be opened');
+    assert.ok(storageHtml.includes('data-action="storage-clear" data-target="logs"'), 'logs row offers clear');
+    assert.ok(storageHtml.includes('>日志</span>'), 'logs row uses the logs label');
+    assert.ok(storageHtml.includes('title="C:/data/logs"'), 'logs row shows its path');
     assert.ok(storageHtml.includes('title="C:/data/cache"'));
     await actions.openStorageTarget('cache');
     assert.equal(ui.settingsStorageReport.kind, 'opened');
@@ -366,6 +374,13 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
     assert.equal(ui.settingsStorageReport.kind, 'cleared');
     assert.ok(storage.storageSectionHtml().includes('已清理预览目录'), 'preview directory clear report uses the new label');
     assert.equal(i18n.t('settings.storage.target.inbox'), '预览目录', 'confirm dialog label resolves to the preview directory');
+    await actions.clearStorageTarget('logs');
+    const logsClearRequest = requests.filter((r) => r.url === '/api/storage/clear' && r.body && r.body.target === 'logs').pop();
+    assert.ok(logsClearRequest, 'clearing the logs directory posts its target');
+    assert.equal(ui.settingsStorageReport.kind, 'cleared');
+    assert.equal(ui.settingsStorageReport.target, 'logs');
+    assert.ok(storage.storageSectionHtml().includes('已清理日志'), 'logs clear report uses the logs label');
+    assert.equal(i18n.t('settings.storage.target.logs'), '日志', 'confirm dialog label resolves to logs');
 
     // Busy storage refresh swaps the label for a spinning icon and keeps the measured width.
     const storageButton = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 56, height: 26 }), offsetWidth: 56 };
@@ -454,6 +469,56 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
     await actions.refreshMarketUpdateStatus({ minIntervalMs: 600000 });
     assert.equal(typeof ui.marketUpdate.checkedAt, 'number', 'failed background check records checkedAt');
     assert.equal(ui.marketUpdate.updateAvailable, true, 'failed background check keeps the previous availability');
+
+    // A manual check that auto-applies a release reports the update, clears the dot and refreshes the views.
+    const aboutCallsBefore = requests.filter((r) => r.url === '/api/about').length;
+    selfUpdateCheckResponse = {
+      ok: true, currentVersion: '1.30.0', latestVersion: '1.30.0', updateAvailable: false, error: null,
+      autoUpdate: { ok: true, updated: true, fromVersion: '1.18.0', toVersion: '1.30.0', currentVersion: '1.30.0', latestVersion: '1.30.0' },
+    };
+    await actions.runSelfUpdateCheck();
+    assert.equal(ui.selfUpdateResult.updated, true, 'auto update report retained');
+    assert.equal(ui.marketUpdate.updateAvailable, false, 'auto update clears the update state');
+    assert.equal(dot().hidden, true, 'auto update hides the dot');
+    assert.ok(sync.syncSectionHtml().includes(i18n.t('settings.sync.updated', { version: '1.30.0' })), 'auto update renders the updated copy');
+    assert.ok(requests.filter((r) => r.url === '/api/about').length > aboutCallsBefore, 'auto update refreshes the about info');
+
+    // A failed auto apply keeps the update available, the dot and the retry button, and shows the failure.
+    selfUpdateCheckResponse = {
+      ok: true, currentVersion: '1.18.0', latestVersion: '1.30.0', updateAvailable: true, error: null,
+      autoUpdate: { ok: false, updated: false, error: { code: 'sha256-mismatch', message: 'bad' } },
+    };
+    await actions.runSelfUpdateCheck();
+    assert.equal(ui.selfUpdateCheck.updateAvailable, true, 'failed auto update keeps the update available');
+    assert.equal(ui.selfUpdateResult.ok, false, 'failed auto update report retained');
+    assert.equal(ui.marketUpdate.updateAvailable, true, 'failed auto update keeps the dot state');
+    assert.equal(dot().hidden, false, 'failed auto update keeps the dot');
+    const autoFailHtml = sync.syncSectionHtml();
+    assert.ok(autoFailHtml.includes(i18n.t('settings.sync.applyFailed', { error: i18n.errorText({ code: 'sha256-mismatch', message: 'bad' }) })), 'failed auto update renders the apply failure');
+    assert.ok(autoFailHtml.includes('data-action="self-update-apply"'), 'failed auto update still offers retry');
+
+    // Enabling auto self-update takes effect immediately by running a check.
+    requests.length = 0;
+    selfUpdateCheckResponse = { ok: true, currentVersion: '1.30.0', latestVersion: '1.30.0', updateAvailable: false, error: null };
+    await actions.toggleSettingBoolean('selfUpdateEnabled', true);
+    assert.equal(ui.settingsData.selfUpdateEnabled, true);
+    assert.ok(requests.some((r) => r.url === '/api/self-update/check' && r.method === 'POST'), 'enabling auto self-update triggers a check');
+    assert.equal(ui.selfUpdateCheck.updateAvailable, false);
+    await actions.toggleSettingBoolean('selfUpdateEnabled', false);
+    assert.equal(ui.settingsData.selfUpdateEnabled, false);
+
+    // A background check that auto-applies a release clears the dot and records the result without any error UI.
+    delete ui.settingsErrors.selfUpdateCheck;
+    selfUpdateCheckResponse = {
+      ok: true, currentVersion: '1.30.0', latestVersion: '1.30.0', updateAvailable: false, error: null,
+      autoUpdate: { ok: true, updated: true, toVersion: '1.30.0' },
+    };
+    ui.selfUpdateResult = null;
+    await actions.refreshMarketUpdateStatus();
+    assert.equal(ui.marketUpdate.updateAvailable, false, 'background auto update clears the update state');
+    assert.equal(ui.selfUpdateResult.updated, true, 'background auto update report retained');
+    assert.equal(dot().hidden, true, 'background auto update hides the dot');
+    assert.equal(ui.settingsErrors.selfUpdateCheck, undefined, 'background auto update stays silent');
 
     // Busy rerenders keep the pending focus key and restore it once the control is enabled.
     const settingsPanel = globalThis.document.getElementById('panel-settings');

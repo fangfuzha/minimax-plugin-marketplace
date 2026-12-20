@@ -4,7 +4,6 @@ import { scanInstalledPlugins } from './installed.mjs';
 import { readJsonFile, writeJsonAtomic } from './json-file.mjs';
 import { updatePackage } from './packages-install.mjs';
 import { logErrorCode, logEvent } from './log-service.mjs';
-import { applySelfUpdate, readInstalledVersion } from './self-update.mjs';
 import { clearDownloadsDir } from './storage.mjs';
 
 const DEFAULT_TIMERS = {
@@ -24,7 +23,6 @@ export class SyncService {
     logs = null,
     logger = null,
     signal = null,
-    selfUpdateUrl = null,
     timers = DEFAULT_TIMERS,
   } = {}) {
     this.store = store;
@@ -33,7 +31,6 @@ export class SyncService {
     this.pluginsDir = pluginsDir;
     this.pluginRoot = pluginRoot;
     this.settingsStore = settingsStore;
-    this.selfUpdateUrl = selfUpdateUrl;
     this.logger = logger;
     this.timers = timers;
     this.statePath = join(dataDir, 'sync-state.json');
@@ -141,7 +138,6 @@ export class SyncService {
     const updatedPlugins = [];
     let sourcesRefreshed = 0;
     let sourcesFailed = 0;
-    let selfUpdate = { checked: false, updated: false, fromVersion: null, toVersion: null };
     try {
       const sources = typeof this.store?.rawList === 'function' ? this.store.rawList() : [];
       for (const source of sources) {
@@ -223,54 +219,7 @@ export class SyncService {
         }
       }
 
-      const currentVersion = await readInstalledVersion({ pluginsDir: this.pluginsDir, pluginRoot: this.pluginRoot }).catch(() => null);
-      if (settings.selfUpdateEnabled === true) {
-        try {
-          const result = await applySelfUpdate({
-            pluginsDir: this.pluginsDir,
-            pluginRoot: this.pluginRoot,
-            dataDir: this.dataDir,
-            settingsStore: this.settingsStore,
-            signal: this._abort.signal,
-            selfUpdateUrl: this.selfUpdateUrl,
-          });
-          if (result?.ok && result.updated === true) {
-            selfUpdate = {
-              checked: true,
-              updated: true,
-              fromVersion: result.fromVersion ?? currentVersion ?? null,
-              toVersion: result.toVersion ?? null,
-            };
-          } else if (result?.ok) {
-            selfUpdate = {
-              checked: true,
-              updated: false,
-              fromVersion: result.currentVersion ?? currentVersion ?? null,
-              toVersion: result.latestVersion ?? null,
-            };
-          } else {
-            selfUpdate = {
-              checked: true,
-              updated: false,
-              fromVersion: result?.currentVersion ?? currentVersion ?? null,
-              toVersion: result?.latestVersion ?? null,
-              error: result?.error ?? { code: 'self-update-failed', message: '自我更新失败' },
-            };
-          }
-        } catch (err) {
-          selfUpdate = {
-            checked: true,
-            updated: false,
-            fromVersion: currentVersion ?? null,
-            toVersion: null,
-            error: err instanceof MarketplaceError ? { code: err.code, message: err.message } : { code: 'self-update-failed', message: String(err?.message ?? err) },
-          };
-        }
-      } else {
-        selfUpdate = { checked: false, updated: false, fromVersion: currentVersion ?? null, toVersion: null };
-      }
-
-      if (settings.autoCleanDownloads === true && (updatedPlugins.length > 0 || selfUpdate.updated === true)) {
+      if (settings.autoCleanDownloads === true && updatedPlugins.length > 0) {
         await clearDownloadsDir(this.dataDir).catch(() => {});
       }
 
@@ -281,7 +230,6 @@ export class SyncService {
         sourcesFailed,
         updatedPlugins,
         errors,
-        selfUpdate,
       };
       this.lastSyncAt = syncedAt;
       this.lastResult = lastResult;
@@ -299,9 +247,6 @@ export class SyncService {
         updatedPlugins: updatedPlugins.length,
         errors: errors.length,
         firstErrorCode: errors[0]?.code ?? null,
-        selfUpdateChecked: selfUpdate.checked === true,
-        selfUpdateUpdated: selfUpdate.updated === true,
-        selfUpdateErrorCode: selfUpdate.error?.code ?? null,
       });
       return { ok: true, ...lastResult };
     } finally {

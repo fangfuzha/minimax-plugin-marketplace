@@ -116,7 +116,7 @@ test('sync: repo list remote changes reconcile child sources and caches', async 
       false,
       JSON.stringify(sync.body.errors),
     );
-    assert.equal(sync.body.selfUpdate.checked, false);
+    assert.equal(sync.body.selfUpdate, undefined, 'sync no longer reports self-update');
 
     const sourcesRes = await api('GET', '/api/sources');
     const listed = sourcesRes.body.sources.find((entry) => entry.id === listSource.id);
@@ -205,8 +205,7 @@ test('sync: auto-updates only managed plugins, respects toggle and autoCleanDown
     assert.ok(trashEntries.some((entry) => entry.startsWith(auto.name + '-')), 'old version moved to trash');
     const downloadsAfterSync = await readdir(join(dataDir, 'downloads'));
     assert.ok(downloadsAfterSync.length > 0, 'autoCleanDownloads=false keeps downloaded archives');
-    assert.equal(sync1.body.selfUpdate.checked, false);
-    assert.equal(sync1.body.selfUpdate.updated, false);
+    assert.equal(sync1.body.selfUpdate, undefined, 'sync no longer reports self-update');
 
     // Install a second managed plugin at 1.0.0 (2.0.0 exists in its source), then disable auto-updates.
     const installAuto2 = await api('POST', '/api/install', {
@@ -376,16 +375,20 @@ test('sync service: timer scheduling, auto trigger and dispose cleanup', async (
   try {
     await service.load();
     service.reschedule();
-    assert.equal(scheduled.length, 0, 'interval 0 disables the timer');
+    assert.equal(scheduled.length, 1, 'default interval schedules the timer');
+    assert.equal(scheduled[0].ms, 15 * 60_000, 'default auto sync interval is 15 minutes');
+    await settingsStore.update({ autoSyncIntervalMinutes: 0 });
+    service.reschedule();
+    assert.equal(scheduled.length, 1, 'interval 0 disables the timer');
     await settingsStore.update({ autoSyncIntervalMinutes: 15 });
     service.reschedule();
-    assert.equal(scheduled.length, 1);
-    assert.equal(scheduled[0].ms, 15 * 60_000);
+    assert.equal(scheduled.length, 2);
+    assert.equal(scheduled[1].ms, 15 * 60_000);
     assert.equal(service.getSummary().running, false);
     assert.equal(service.getSummary().lastResult, null);
 
-    await scheduled[0].fn();
-    assert.equal(scheduled.length, 2, 'timer rescheduled after auto sync');
+    await scheduled[1].fn();
+    assert.equal(scheduled.length, 3, 'timer rescheduled after auto sync');
     const summary = service.getSummary();
     assert.equal(summary.running, false);
     assert.equal(summary.lastResult.triggeredBy, 'auto');
@@ -394,13 +397,13 @@ test('sync service: timer scheduling, auto trigger and dispose cleanup', async (
     assert.equal(persisted.lastSyncAt, summary.lastSyncAt);
     assert.equal(persisted.lastResult.triggeredBy, 'auto');
     assert.deepEqual(persisted.lastResult.updatedPlugins, []);
-    assert.equal(persisted.lastResult.selfUpdate.checked, false);
+    assert.equal('selfUpdate' in persisted.lastResult, false, 'persisted sync result no longer contains selfUpdate');
 
     service.dispose();
-    assert.ok(cleared.includes(scheduled[1].id), 'dispose clears the pending timer');
+    assert.ok(cleared.includes(scheduled[2].id), 'dispose clears the pending timer');
     await settingsStore.update({ autoSyncIntervalMinutes: 5 });
     service.reschedule();
-    assert.equal(scheduled.length, 2, 'disposed service does not schedule new timers');
+    assert.equal(scheduled.length, 3, 'disposed service does not schedule new timers');
     await assert.rejects(
       () => service.run({ triggeredBy: 'manual' }),
       (err) => err.code === 'sync-disposed',

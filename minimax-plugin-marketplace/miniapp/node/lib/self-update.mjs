@@ -346,7 +346,37 @@ async function moveInstallRootToTrash({ dataDir, installRoot }) {
   return target;
 }
 
-export async function applySelfUpdate({
+/**
+ * Single-flight guard for applySelfUpdate: a second concurrent apply must not touch the
+ * network, staging or the install directory while the first one is replacing it.
+ */
+let applyInFlight = null;
+
+function selfUpdateBusyResult() {
+  return {
+    ok: false,
+    updated: false,
+    upToDate: false,
+    currentVersion: null,
+    latestVersion: null,
+    error: { code: 'self-update-busy', message: '自我更新正在进行中' },
+  };
+}
+
+export async function applySelfUpdate(options = {}) {
+  if (applyInFlight) return selfUpdateBusyResult();
+  // Start the run first, then hold its promise: the lock is set synchronously before any
+  // other request can observe the gap, and it covers evaluate → download → staging → rename.
+  const run = runSelfUpdate(options);
+  applyInFlight = run;
+  try {
+    return await run;
+  } finally {
+    if (applyInFlight === run) applyInFlight = null;
+  }
+}
+
+async function runSelfUpdate({
   pluginsDir = null,
   pluginRoot = null,
   dataDir,

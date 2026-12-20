@@ -107,7 +107,8 @@ test('client UI ships modular bilingual assets, settings language control and no
   const manifestRaw = await readFile(join(packageRoot, '.minimax-plugin', 'plugin.json'), 'utf8');
   const manifest = JSON.parse(manifestRaw);
   assert.equal(manifest.author, 'fangfuzha', 'manifest author updated');
-  assert.equal(manifest.version, '1.2.0', 'manifest version bumped to 1.2.0');
+  const pkgVersion = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8')).version;
+  assert.equal(manifest.version, pkgVersion, 'manifest and package versions stay in sync');
   assert.equal(manifest.icon, 'icon.png', 'manifest declares light icon');
   assert.equal(manifest.darkIcon, 'icon-dark.png', 'manifest declares dark icon');
   assert.ok(manifestRaw.includes('"darkIcon": "icon-dark.png"'), 'manifest serializes darkIcon declaration');
@@ -282,8 +283,8 @@ test('client UI ships modular bilingual assets, settings language control and no
 
   // v1.14 settings data sections: GitHub network, sync/self-update, storage, about.
   assert.ok(stateJs.includes('AUTO_SYNC_INTERVALS = [0, 15, 30, 60, 360, 1440]'), 'auto sync interval presets present');
-  assert.ok(stateJs.includes("STORAGE_TARGET_KEYS = ['data', 'downloads', 'cache', 'inbox', 'tmp', 'trash', 'plugins']"), 'storage target keys present');
-  assert.ok(stateJs.includes("CLEARABLE_STORAGE_TARGETS = ['cache', 'downloads', 'trash', 'tmp', 'inbox']"), 'clearable storage targets include the preview directory');
+  assert.ok(stateJs.includes("STORAGE_TARGET_KEYS = ['data', 'downloads', 'cache', 'logs', 'inbox', 'tmp', 'trash', 'plugins']"), 'storage target keys present');
+  assert.ok(stateJs.includes("CLEARABLE_STORAGE_TARGETS = ['cache', 'downloads', 'trash', 'tmp', 'inbox', 'logs']"), 'clearable storage targets include the preview directory and logs');
   assert.ok(stateJs.includes('pendingClearTarget') && stateJs.includes('settingsData') && stateJs.includes('settingsStorage') && stateJs.includes('settingsAbout'), 'settings section state present');
   assert.ok(settingsJs.includes('networkSectionHtml') && settingsJs.includes('syncSectionHtml') && settingsJs.includes('storageSectionHtml') && settingsJs.includes('aboutSectionHtml') && settingsJs.includes('loadSettingsBundle'), 'settings panel includes new sections and loads bundle');
   assert.ok(networkSectionJs.includes('data-settings-section="network"') && networkSectionJs.includes("t('settings.networkTitle')"), 'network section marker and title present');
@@ -294,6 +295,7 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.ok(networkSectionJs.includes('data-setting-input="githubToken"') && networkSectionJs.includes('type="password"') && networkSectionJs.includes('value=""'), 'GitHub token input is password and never prefilled');
   assert.ok(networkSectionJs.includes('data-action="clear-github-token"') && networkSectionJs.includes('githubTokenConfigured') && networkSectionJs.includes('settings.network.tokenConfigured') && networkSectionJs.includes('settings.network.tokenKeepPlaceholder'), 'token configured state and clear action present');
   assert.ok(syncSectionJs.includes('data-settings-section="sync"') && syncSectionJs.includes("t('settings.syncTitle')"), 'sync section marker and title present');
+  assert.ok(/Number\.isInteger\(s\.autoSyncIntervalMinutes\)\s*\?\s*s\.autoSyncIntervalMinutes\s*:\s*15/.test(syncSectionJs), 'sync interval falls back to the 15 minute default');
   assert.ok(syncSectionJs.includes('data-setting-picker="syncInterval"') && syncSectionJs.includes("pickerHtml({ id: 'settings-sync-interval'") && syncSectionJs.includes("ariaLabelledBy: 'settings-sync-interval-label'") && syncSectionJs.includes("focusKey: 'settings-interval'") && !syncSectionJs.includes('<select') && syncSectionJs.includes('data-action="sync-now"') && syncSectionJs.includes('settings.sync.intervalOff'), 'auto sync interval picker and manual sync controls present');
   assert.ok(settingsBitsJs.includes('role="switch"') && syncSectionJs.includes("switchHtml('autoUpdateInstalled'") && syncSectionJs.includes("switchHtml('selfUpdateEnabled'"), 'accessible switches present for auto update and self update');
   assert.ok(syncSectionJs.includes('data-action="open-self-update-url"') && !syncSectionJs.includes('data-setting-input="selfUpdateUrl"') && syncSectionJs.includes('data-action="self-update-check"') && syncSectionJs.includes('data-action="self-update-apply"'), 'self-update URL is a fixed open link with check and apply controls');
@@ -317,10 +319,18 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.ok(/\.sidebar\s*\{[^}]*flex:\s*0 0 auto;\s*width:\s*100%/.test(narrowCss), 'compact top navigation overrides the content width with full width');
   assert.ok(!layoutCss.includes('.sidebar-foot') && !layoutCss.includes('.foot-note') && !layoutCss.includes('.sidebar-settings') && !layoutCss.includes('.sidebar-logs'), 'sidebar footer and old modal entry styles removed');
   assert.ok(componentsCss.includes('.panel-logs') && componentsCss.includes('.logs-body') && componentsCss.includes('.logs-list') && componentsCss.includes('.log-level-error') && componentsCss.includes('.log-pill-warn'), 'logs page styles present');
+  assert.ok(componentsCss.includes('.logs-search-input') && componentsCss.includes('.logs-category-picker') && componentsCss.includes('.logs-more') && componentsCss.includes('.logs-showing'), 'logs toolbar, picker and pagination styles present');
+  assert.ok(/@media \(max-width: 760px\)[\s\S]*?\.logs-search-input \{ flex: 1 1 100%/.test(componentsCss), 'narrow logs layout gives the search field its own row');
+  assert.ok(!componentsCss.includes('max-width: 840px') && /\.panel-settings, \.panel-logs \{[^}]*max-width: none;/.test(componentsCss) && /\.settings-group \{[^}]*min-width: 0;/.test(componentsCss), 'settings and logs pages fill the available content width');
+  assert.ok(/@media \(min-width: 1024px\)[\s\S]*\.settings-nav \{ align-self: flex-start;/.test(componentsCss) && /@media \(min-width: 1024px\)[\s\S]*\.settings-pane\[data-settings-pane='appearance'\] \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/.test(componentsCss), 'wide settings layout keeps the nav compact and shows the appearance pane in two columns');
+  assert.ok(/@media \(min-width: 1024px\)[\s\S]*\.log-entry \{[^}]*grid-template-areas: "head message" "head meta";/.test(componentsCss) && /@media \(min-width: 1024px\)[\s\S]*\.log-entry-head \{[^}]*grid-area: head;/.test(componentsCss) && /@media \(min-width: 1024px\)[\s\S]*\.logs-search-input \{ max-width: 420px; \}/.test(componentsCss), 'wide logs layout puts metadata beside the message and caps the search field');
   assert.ok(!componentsCss.includes('.logs-layer') && !componentsCss.includes('.logs-dialog') && !componentsCss.includes('.settings-layer') && !componentsCss.includes('.settings-dialog'), 'settings/logs modal styles removed');
   assert.ok(logsViewJs.includes("'/api/logs?limit='") && logsViewJs.includes("'/api/logs/clear'") && logsViewJs.includes('method: \'POST\''), 'logs view calls logs API');
   assert.ok(logsViewJs.includes('refreshButtonHtml(') && logsViewJs.includes('data-action="logs-clear"') && logsViewJs.includes('data-action="logs-filter"') && logsViewJs.includes('placeholderErrorHtml('), 'logs view renders filter, refresh, clear and retry controls');
   assert.ok(logsViewJs.includes('role="status"') && logsViewJs.includes('role="alert"') && logsViewJs.includes('esc(entry.message)') && logsViewJs.includes('esc(item.value)'), 'logs view reports status/errors and escapes server text');
+  assert.ok(logsViewJs.includes('pickerHtml(') && logsViewJs.includes('logs-category') && logsViewJs.includes('logs-search') && logsViewJs.includes('logs-load-more'), 'logs view renders the category picker, search box and load-more control');
+  assert.ok(logsViewJs.includes('storeTotal') && logsViewJs.includes('offset') && logsViewJs.includes('buildLogsPath') && logsViewJs.includes('handleLogsSearchInput') && logsViewJs.includes('q: ui.logsQuery'), 'logs view builds filtered and paged queries');
+  assert.ok(mainJs.includes("action === 'logs-load-more'") && mainJs.includes('applyLogsCategory') && mainJs.includes('handleLogsSearchInput') && mainJs.includes("$('panel-logs')") && mainJs.includes('logsComposing'), 'main.js wires search, category, load-more and IME handling');
   assert.ok(logsViewJs.includes('logs.filterLabel') && logsViewJs.includes('logs.clearConfirmTitle') === false && dialogsJs.includes('logs.clearConfirmTitle') && dialogsJs.includes('logs.clearConfirmDesc'), 'logs confirm copy lives in reusable alert dialog');
   assert.ok(dialogsJs.includes("'logs-clear'") && dialogsJs.includes('hooks.clearLogs') && dialogsJs.includes('ui.pendingLogsClear'), 'logs clear reuses alert confirmation and hook');
   assert.ok(mainJs.includes("action === 'logs-filter'") && mainJs.includes("action === 'logs-clear'") && mainJs.includes('hooks.clearLogs = clearLogs'), 'logs actions wired in main.js');
@@ -342,7 +352,8 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.ok(settingsJs.includes('settings-sync-update-dot') && settingsJs.includes('ui.marketUpdate.updateAvailable'), 'settings sync tab renders the update dot from state');
   assert.ok(updateIndicatorJs.includes('function renderUpdateIndicators') && updateIndicatorJs.includes("t('update.available'") && updateIndicatorJs.includes("t('update.availableTitle'") && updateIndicatorJs.includes('settings-update-note'), 'update indicator module renders dot, note and title');
   assert.ok(settingsActionsJs.includes('refreshMarketUpdateStatus') && settingsActionsJs.includes('applyMarketUpdate') && settingsActionsJs.includes('clearMarketUpdate') && settingsActionsJs.includes("'/api/self-update/check'"), 'settings actions run the silent self-update check and sync the dot');
-  assert.ok(mainJs.includes('refreshMarketUpdateStatus') && mainJs.includes('minIntervalMs'), 'main starts and throttles the silent self-update check');
+  assert.ok(settingsActionsJs.includes('autoUpdate') && settingsActionsJs.includes('ui.selfUpdateResult = check.autoUpdate') && settingsActionsJs.includes("key === 'selfUpdateEnabled' && next === true") && settingsActionsJs.includes('runSelfUpdateCheck()'), 'settings actions keep auto-update reports and re-check right after enabling auto update');
+  assert.ok(mainJs.includes('refreshMarketUpdateStatus') && mainJs.includes('minIntervalMs') && mainJs.includes('UPDATE_CHECK_INTERVAL_MS') && mainJs.includes('window.setInterval') && mainJs.includes("document.visibilityState === 'hidden'"), 'main starts, throttles and periodically repeats the silent self-update check while visible');
   assert.ok(shellJs.includes('ui.marketUpdate.updateAvailable') && shellJs.includes('ui.settingsSection = \'sync\''), 'entering settings from another page guides to the sync section when an update is available');
   assert.ok(layoutCss.includes('.nav-update-dot') && /\.nav-update-dot\s*\{[^}]*background:\s*var\(--mcode-danger\)/.test(layoutCss) && layoutCss.includes('.nav-update-dot[hidden] { display: none !important; }') && layoutCss.includes('.nav-item .nav-update-dot { margin-left: auto; }') && layoutCss.includes('.settings-nav-item .nav-update-dot { margin-left: 2px; }'), 'red dot styled with the danger token, right-aligned in the sidebar and inline in settings nav');
   assert.ok(zhSource.includes('"update.available":') && zhSource.includes('"update.availableTitle":') && enSource.includes('"update.available":') && enSource.includes('"update.availableTitle":'), 'update indicator copy present in both dictionaries');
@@ -550,6 +561,13 @@ test('client UI ships modular bilingual assets, settings language control and no
     'logs.cleared',
     'logs.clearFailed',
     'logs.refreshed',
+    'logs.categoryFilterLabel',
+    'logs.allCategories',
+    'logs.searchLabel',
+    'logs.searchPlaceholder',
+    'logs.loadMore',
+    'logs.loadingMore',
+    'logs.showing',
   ]) {
     assert.ok(zhKeySet.has(key) && Object.prototype.hasOwnProperty.call(I18N.en, key), 'logs key present in zh/en: ' + key);
   }
@@ -570,9 +588,15 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.equal(I18N.en['settings.tabStorage'], 'Storage & cache', 'en settings storage tab label');
   assert.equal(I18N.zh['settings.storage.target.inbox'], '预览目录', 'zh preview directory label');
   assert.equal(I18N.en['settings.storage.target.inbox'], 'Preview directory', 'en preview directory label');
+  assert.equal(I18N.zh['settings.storage.target.logs'], '日志', 'zh logs label');
+  assert.equal(I18N.en['settings.storage.target.logs'], 'Logs', 'en logs label');
   assert.equal(I18N.zh['settings.tabAbout'], '关于', 'zh settings about tab label');
   assert.equal(I18N.en['settings.tabAbout'], 'About', 'en settings about tab label');
   assert.equal(I18N.zh['logs.confirmClear'], '确认清空', 'zh logs clear confirm label');
+  assert.equal(I18N.zh['logs.searchPlaceholder'], '搜索日志…', 'zh logs search placeholder');
+  assert.equal(I18N.en['logs.searchPlaceholder'], 'Search logs…', 'en logs search placeholder');
+  assert.equal(I18N.zh['logs.showing'], '已显示 {shown} / 共 {total} 条', 'zh logs showing summary');
+  assert.equal(I18N.en['logs.showing'], 'Showing {shown} of {total}', 'en logs showing summary');
   assert.ok(I18N.zh['errors.invalid-log-query'] && I18N.en['errors.invalid-log-query'], 'invalid-log-query mapped in zh/en');
   for (const key of [
     'settings.networkTitle',
@@ -615,6 +639,7 @@ test('client UI ships modular bilingual assets, settings language control and no
     'settings.storage.target.data',
     'settings.storage.target.downloads',
     'settings.storage.target.cache',
+    'settings.storage.target.logs',
     'settings.storage.target.inbox',
     'settings.storage.target.tmp',
     'settings.storage.target.trash',
@@ -1393,7 +1418,8 @@ test('client regression: accessible names, tablist orientation, source grid sele
   // v1.15 a11y: vertical desktop tablist must declare its orientation and support up/down roving.
   assert.ok(/id="tablist"[^>]*aria-orientation="vertical"/.test(html), 'tablist starts vertical for the desktop sidebar');
   assert.ok(mainJs.includes('function updateTablistOrientation') && mainJs.includes('matchMedia(\'(max-width: 760px)\')') && mainJs.includes("'ArrowUp'") && mainJs.includes("'ArrowDown'"), 'main.js tracks orientation and supports up/down keys');
-  assert.ok(mainJs.includes("window.addEventListener('resize', updateTablistOrientation)"), 'orientation follows viewport changes');
+  assert.ok(mainJs.includes("window.addEventListener('resize', handleViewportChange)") && mainJs.includes('updateTablistOrientation();') && mainJs.includes('positionPickerMenu(ui.openPicker)'), 'viewport changes re-orient tablists and re-anchor an open picker');
+  assert.ok(/contentEl\.addEventListener\('scroll'/.test(mainJs) && mainJs.includes('{ passive: true }'), 'content scrolling repositions an open picker menu passively');
 
   // v1.16: the narrow single-column rule must target the grid container, not the flex wrapper.
   assert.ok(/\.card-grid, \.source-group-list, \.skeleton-grid \{ grid-template-columns: 1fr; \}/.test(layoutCss), 'narrow rule targets the source grid');

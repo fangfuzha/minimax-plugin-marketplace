@@ -117,17 +117,39 @@ test('client logs page: tab enter/load, filter, refresh, language rerender, erro
 
     const requests = [];
     let entries = [
-      { ts: '2026-12-17T10:00:00.000Z', level: 'info', category: 'app', message: 'started', meta: { version: '1.2.0', port: 1234 } },
+      { ts: '2026-12-17T10:00:00.000Z', level: 'info', category: 'app', message: 'started', meta: { version: '1.3.0', port: 1234 } },
       { ts: '2026-12-17T10:01:00.000Z', level: 'error', category: 'source', message: '<script>alert(1)</script>', meta: { code: 'refresh-failed' } },
     ];
     let nextHandler = null;
+    function queryParam(url, name) {
+      const query = url.indexOf('?') === -1 ? '' : url.split('?')[1];
+      for (const pair of query.split('&')) {
+        const eq = pair.indexOf('=');
+        if (eq === -1) continue;
+        if (pair.slice(0, eq) === name) return decodeURIComponent(pair.slice(eq + 1));
+      }
+      return null;
+    }
+    function categoriesOf(list) {
+      const counts = new Map();
+      for (const entry of list) counts.set(entry.category, (counts.get(entry.category) || 0) + 1);
+      return [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    }
     function defaultHandler(url, init) {
       const method = init && init.method ? init.method : 'GET';
       if (url.indexOf('/api/logs?') === 0 && method === 'GET') {
-        let level = '';
-        if (url.indexOf('level=') !== -1) level = url.split('level=')[1].split('&')[0];
-        const filtered = level ? entries.filter((entry) => entry.level === level) : entries;
-        return jsonResponse(200, { ok: true, entries: filtered, total: filtered.length });
+        const level = queryParam(url, 'level') || '';
+        const category = queryParam(url, 'category') || '';
+        const q = (queryParam(url, 'q') || '').toLowerCase();
+        const offset = Number(queryParam(url, 'offset') || 0);
+        const limit = Number(queryParam(url, 'limit') || 200);
+        const filtered = entries.filter((entry) => {
+          if (level && entry.level !== level) return false;
+          if (category && entry.category !== category) return false;
+          if (q && !(entry.message.toLowerCase().includes(q) || entry.category.toLowerCase().includes(q) || JSON.stringify(entry.meta || {}).toLowerCase().includes(q))) return false;
+          return true;
+        });
+        return jsonResponse(200, { ok: true, entries: filtered.slice(offset, offset + limit), total: filtered.length, storeTotal: entries.length, categories: categoriesOf(entries) });
       }
       if (url === '/api/logs/clear' && method === 'POST') {
         const cleared = entries.length;
@@ -171,6 +193,7 @@ test('client logs page: tab enter/load, filter, refresh, language rerender, erro
     // Level filter re-queries the API and renders a filtered empty state.
     await logs.setLogsLevel('warn');
     assert.equal(requests[requests.length - 1].url, '/api/logs?limit=200&level=warn');
+    assert.equal(ui.logsNextOffset, 0, 'level filter resets the pagination offset');
     assert.equal(ui.logsEntries.length, 0);
     assert.ok(panelLogs.innerHTML.includes('当前筛选条件下暂无日志'));
     await logs.setLogsLevel('');
@@ -252,6 +275,162 @@ test('client logs page: tab enter/load, filter, refresh, language rerender, erro
     logs.renderLogs();
     assert.equal(logsFocusRestored, true, 'logs focus restored once the control is enabled');
     panelLogs.querySelectorAll = realQuerySelectorAll;
+
+    // Query builder keeps a fixed parameter order and omits a zero offset.
+    assert.equal(logs.buildLogsPath({ limit: 200 }), '/api/logs?limit=200');
+    assert.equal(logs.buildLogsPath({}), '/api/logs?limit=200');
+    assert.equal(logs.buildLogsPath({ limit: 200, offset: 0, level: 'warn' }), '/api/logs?limit=200&level=warn');
+    assert.equal(logs.buildLogsPath({ limit: 50, offset: 40, level: 'error', category: 'source', q: 'boom' }), '/api/logs?limit=50&offset=40&level=error&category=source&q=boom');
+    assert.equal(logs.buildLogsPath({ limit: 10, q: 'a b&c' }), '/api/logs?limit=10&q=a%20b%26c');
+    assert.equal(logs.buildLogsPath({ limit: 10, category: 'a b' }), '/api/logs?limit=10&category=a%20b');
+    assert.equal(logs.buildLogsPath({ limit: 10, q: '   ' }), '/api/logs?limit=10', 'blank search is omitted');
+
+    // Category picker lists counts and keeps a stale selection visible.
+    logs.renderLogs();
+    assert.ok(panelLogs.innerHTML.includes('data-picker-root="logs-category"'), 'category picker rendered');
+    assert.ok(panelLogs.innerHTML.includes('id="logs-category-menu"') && panelLogs.innerHTML.includes('data-focus-key="logs-category"'), 'category trigger is focusable');
+    assert.ok(panelLogs.innerHTML.includes('全部类别') && panelLogs.innerHTML.includes('logs (1)'), 'category options include labels and counts');
+    await logs.applyLogsCategory('source');
+    assert.equal(ui.logsCategory, 'source');
+    assert.equal(requests[requests.length - 1].url, '/api/logs?limit=200&category=source');
+    assert.equal(requests[requests.length - 1].url.includes('offset='), false, 'category change restarts at offset 0');
+    assert.equal(ui.logsEntries.length, 0);
+    assert.ok(panelLogs.innerHTML.includes('当前筛选条件下暂无日志'), 'filtered empty state is distinct from the plain empty state');
+    assert.ok(panelLogs.innerHTML.includes('data-value="source"'), 'selected category stays listed without a server category');
+    assert.ok(!/data-action="logs-clear"[^>]*disabled/.test(panelLogs.innerHTML), 'clear stays enabled when only the filtered result is empty');
+    logs.requestClearLogs();
+    assert.equal(ui.pendingLogsClear, true, 'clear confirmation opens while the store still has entries');
+    dialogs.cancelConfirm();
+    assert.equal(ui.pendingLogsClear, false);
+    await logs.applyLogsCategory('');
+    assert.equal(ui.logsCategory, '');
+    assert.equal(ui.logsEntries.length, 1);
+
+    // Search input is debounced and can be cancelled.
+    const beforeSearch = requests.length;
+    logs.handleLogsSearchInput('cleared');
+    assert.equal(ui.logsQuery, 'cleared');
+    assert.equal(requests.length, beforeSearch, 'search waits for the debounce window');
+    await new Promise((resolveTick) => setTimeout(resolveTick, 300));
+    assert.ok(requests.length > beforeSearch);
+    assert.ok(requests[requests.length - 1].url.includes('q=cleared'), 'debounced search sends q');
+    logs.handleLogsSearchInput('never-sent');
+    logs.cancelLogsSearch();
+    assert.equal(ui.logsSearchTimer, null);
+    const afterCancel = requests.length;
+    await new Promise((resolveTick) => setTimeout(resolveTick, 300));
+    assert.equal(requests.length, afterCancel, 'cancelled search does not fetch');
+    logs.handleLogsSearchInput('');
+    await new Promise((resolveTick) => setTimeout(resolveTick, 300));
+
+    // Load more appends the next page, de-duplicates by signature and survives failures.
+    ui.logsEntries = [
+      { ts: '2026-12-17T10:00:00.000Z', level: 'info', category: 'app', message: 'one', meta: null },
+      { ts: '2026-12-17T10:01:00.000Z', level: 'info', category: 'app', message: 'two', meta: null }
+    ];
+    ui.logsTotal = 5;
+    ui.logsStoreTotal = 5;
+    ui.logsNextOffset = 2;
+    ui.logsCategories = [{ name: 'app', count: 5 }];
+    ui.logsError = null;
+    ui.logsLoaded = true;
+    logs.renderLogs();
+    assert.ok(panelLogs.innerHTML.includes('data-action="logs-load-more"'), 'load-more control appears when more entries exist');
+    assert.ok(panelLogs.innerHTML.includes('已显示 2 / 共 5 条'), 'showing summary reports the visible slice');
+    let moreUrl = null;
+    let releaseMore;
+    nextHandler = (url) => { moreUrl = url; return new Promise((resolveMore) => { releaseMore = resolveMore; }); };
+    const pendingMore = logs.loadMoreLogs(null);
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+    assert.ok(panelLogs.innerHTML.includes('aria-busy="true"') && panelLogs.innerHTML.includes('加载更多…'), 'busy load-more state');
+    releaseMore({ ok: true, status: 200, async text() { return JSON.stringify({ ok: true, entries: [
+      { ts: '2026-12-17T10:01:00.000Z', level: 'info', category: 'app', message: 'two' },
+      { ts: '2026-12-17T10:02:00.000Z', level: 'info', category: 'app', message: 'three' }
+    ], total: 5, storeTotal: 5, categories: [{ name: 'app', count: 5 }] }); } });
+    await pendingMore;
+    assert.ok(moreUrl.includes('offset=2') && moreUrl.includes('limit=200'), 'load more requests the next offset');
+    assert.equal(ui.logsEntries.length, 3, 'appended page drops duplicate signatures');
+    assert.equal(ui.logsEntries[2].message, 'three');
+    assert.equal(ui.logsNextOffset, 4, 'offset advances by the raw consumed entries, not the de-duplicated length');
+    assert.ok(panelLogs.innerHTML.includes('data-action="logs-load-more"'), 'load-more stays visible while the offset is below the total');
+    assert.equal(ui.logsLoadingMore, false);
+    nextHandler = () => jsonResponse(502, { ok: false, error: { code: 'internal-error', message: 'server error' } });
+    const failedMore = await logs.loadMoreLogs(null);
+    assert.equal(failedMore, false);
+    assert.equal(ui.logsEntries.length, 3, 'failed load-more keeps the visible list');
+    assert.equal(ui.logsLoadingMore, false);
+    assert.ok(panelLogs.innerHTML.includes('role="alert"') && panelLogs.innerHTML.includes('log-entry'), 'load-more error line shows above the retained list');
+
+    // An empty append page snaps the offset to the total and stops further load-more requests.
+    nextHandler = () => jsonResponse(200, { ok: true, entries: [], total: 5, storeTotal: 5, categories: [{ name: 'app', count: 5 }] });
+    const emptyMore = await logs.loadMoreLogs(null);
+    assert.equal(emptyMore, true);
+    assert.equal(ui.logsNextOffset, 5, 'empty append page snaps the offset to the total');
+    assert.ok(!panelLogs.innerHTML.includes('data-action="logs-load-more"'), 'load-more footer disappears once the offset reaches the total even when fewer entries are shown');
+    const beforeExhausted = requests.length;
+    const exhaustedMore = await logs.loadMoreLogs(null);
+    assert.equal(exhaustedMore, false, 'no further request once the offset reaches the total');
+    assert.equal(requests.length, beforeExhausted, 'exhausted pagination does not hit the API');
+
+    // Nested meta is flattened, arrays previewed, oversized lists truncated and times show seconds.
+    const richMeta = { request: { status: 502, url: 'https://example.test/a' }, tags: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'], items: [{ id: 1 }] };
+    for (let i = 0; i < 20; i++) richMeta['k' + i] = i;
+    nextHandler = () => jsonResponse(200, { ok: true, entries: [
+      { ts: '2026-12-17T10:00:00.000Z', level: 'error', category: 'source', message: 'nested', meta: richMeta }
+    ], total: 1, storeTotal: 1, categories: [{ name: 'source', count: 1 }] });
+    await logs.loadLogs();
+    assert.ok(panelLogs.innerHTML.includes('request.status') && panelLogs.innerHTML.includes('request.url'), 'nested meta keys use dotted paths');
+    assert.ok(panelLogs.innerHTML.includes('a, b, c, d, e, f, g, h, …'), 'primitive arrays are joined and capped');
+    assert.ok(panelLogs.innerHTML.includes('items[0].id'), 'object arrays recurse with index paths');
+    const timeText = /<time[^>]*>([^<]*)<\/time>/.exec(panelLogs.innerHTML);
+    assert.ok(timeText && /\d{2}:\d{2}:\d{2}/.test(timeText[1]), 'log time includes seconds');
+    assert.ok(panelLogs.innerHTML.includes('log-meta-more') && /log-meta-value">\+\d+</.test(panelLogs.innerHTML), 'oversized meta ends with a truncation hint');
+
+    // Filters survive leaving the tab, and a pending search is dropped when it is left.
+    await logs.setLogsLevel('error');
+    await logs.applyLogsCategory('source');
+    logs.handleLogsSearchInput('nested');
+    await new Promise((resolveTick) => setTimeout(resolveTick, 300));
+    shell.switchTab('market');
+    const beforeLeave = requests.length;
+    logs.handleLogsSearchInput('pending');
+    await new Promise((resolveTick) => setTimeout(resolveTick, 300));
+    assert.equal(requests.length, beforeLeave, 'debounced search does not fetch after leaving the logs tab');
+    shell.switchTab('logs');
+    await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+    assert.equal(ui.logsLevel, 'error');
+    assert.equal(ui.logsCategory, 'source');
+    assert.equal(ui.logsQuery, 'pending');
+    const lastLogs = requests.filter((request) => request.url.indexOf('/api/logs?') === 0).pop();
+    assert.ok(lastLogs.url.includes('level=error') && lastLogs.url.includes('category=source') && lastLogs.url.includes('q=pending'), 'filters survive leaving and re-entering the logs tab');
+
+    // Language switch keeps filters and the open picker.
+    ui.openPicker = 'logs-category';
+    env.currentLang = 'en';
+    logs.renderLogs();
+    assert.equal(ui.logsCategory, 'source', 'language switch keeps the category filter');
+    assert.ok(/id="logs-category"[^>]*aria-expanded="true"/.test(panelLogs.innerHTML), 'open picker state survives a language switch');
+    assert.ok(panelLogs.innerHTML.includes('All categories') && panelLogs.innerHTML.includes('Search logs'), 'en labels render');
+    env.currentLang = 'zh';
+    ui.openPicker = null;
+    logs.renderLogs();
+
+    // Search caret is restored across rerenders and missing browser APIs are tolerated.
+    const searchStub = makeElement('logs-search');
+    searchStub.setAttribute('data-focus-key', 'logs-search');
+    searchStub.selectionStart = 3;
+    searchStub.selectionEnd = 5;
+    globalThis.document.activeElement = searchStub;
+    let restoredRange = null;
+    const originalPanelQuery = panelLogs.querySelector;
+    panelLogs.querySelector = function (selector) {
+      if (selector === '[data-focus-key="logs-search"]') return { setSelectionRange(start, end) { restoredRange = { start, end }; } };
+      return originalPanelQuery.call(panelLogs, selector);
+    };
+    logs.renderLogs();
+    assert.deepEqual(restoredRange, { start: 3, end: 5 }, 'search caret is restored after rerender');
+    panelLogs.querySelector = originalPanelQuery;
+    globalThis.document.activeElement = null;
   } finally {
     if (prevFetch === undefined) delete globalThis.fetch; else globalThis.fetch = prevFetch;
     if (prevDocument === undefined) delete globalThis.document; else globalThis.document = prevDocument;

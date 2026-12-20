@@ -41,15 +41,21 @@ test('settings: defaults, about metadata and open-repo opener', async () => {
     false,
     'internal proxy customization flag is never exposed by the API',
   );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(res.body.settings, 'autoSyncIntervalCustomized'),
+    false,
+    'internal sync interval customization flag is never exposed by the API',
+  );
   assert.deepEqual(res.body.sync, { lastSyncAt: null, lastResult: null, running: false });
 
+  const manifest = JSON.parse(await readFile(join(state.packageRoot, '.minimax-plugin', 'plugin.json'), 'utf8'));
   const about = await api('GET', '/api/about');
   assert.equal(about.status, 200);
   assert.deepEqual(about.body, {
     ok: true,
     name: 'minimax-plugin-marketplace',
     displayName: '插件市场',
-    version: '1.2.0',
+    version: manifest.version,
     description: '第三方插件市场：添加多个市场源，浏览、校验并安装插件包。',
     repoUrl: REPO_URL,
   });
@@ -263,6 +269,11 @@ test('settings: validation, partial updates, token masking and clearing', async 
   const zeroInterval = await api('POST', '/api/settings', { autoSyncIntervalMinutes: 0 });
   assert.equal(zeroInterval.status, 200);
   assert.equal(zeroInterval.body.settings.autoSyncIntervalMinutes, 0);
+  const storedZeroInterval = JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8'));
+  assert.equal(storedZeroInterval.autoSyncIntervalMinutes, 0);
+  assert.equal(storedZeroInterval.autoSyncIntervalCustomized, true, 'API save marks the interval as customized');
+  const reloadedZeroInterval = await new SettingsStore({ dataDir }).load();
+  assert.equal(reloadedZeroInterval.autoSyncIntervalMinutes, 0, 'explicitly disabled interval survives reload');
 
   const reset = await resetSettings();
   assert.deepEqual(reset.settings, {
@@ -359,6 +370,27 @@ test('settings store: default GitHub proxy, legacy migration and explicit clear'
       false,
       'customization flag stays internal',
     );
+    assert.equal(initial.autoSyncIntervalMinutes, 15, 'new data dir defaults to a 15 minute auto sync interval');
+    assert.equal(initial.autoSyncIntervalCustomized, false);
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(publicInitial, 'autoSyncIntervalCustomized'),
+      false,
+      'sync interval customization flag stays internal',
+    );
+
+    const intervalCases = [
+      [{ autoSyncIntervalMinutes: 0 }, 15, false, 'legacy default 0 migrates to 15'],
+      [{ autoSyncIntervalMinutes: 30 }, 30, true, 'legacy positive interval counts as customized'],
+      [{ autoSyncIntervalMinutes: 0, autoSyncIntervalCustomized: true }, 0, true, 'explicitly disabled interval is kept'],
+      [{ autoSyncIntervalMinutes: 10081 }, 15, false, 'out-of-range interval falls back to the default'],
+      [{ autoSyncIntervalMinutes: '30' }, 15, false, 'non-integer interval falls back to the default'],
+    ];
+    for (const [raw, minutes, customized, label] of intervalCases) {
+      await writeFile(join(tempRoot, 'settings.json'), JSON.stringify(raw), 'utf8');
+      const loaded = await store.load();
+      assert.equal(loaded.autoSyncIntervalMinutes, minutes, label);
+      assert.equal(loaded.autoSyncIntervalCustomized, customized, label);
+    }
 
     const cases = [
       [{ githubProxyUrls: [] }, ['https://gh-proxy.com/'], false, 'empty legacy array enables the default proxy'],
@@ -390,6 +422,12 @@ test('settings store: default GitHub proxy, legacy migration and explicit clear'
     assert.equal(store.get().githubProxyUrlsCustomized, true);
     await store.update({ autoSyncIntervalMinutes: 15 });
     assert.equal(store.get().githubProxyUrlsCustomized, true, 'unrelated updates keep the customization flag');
+    await store.update({ autoSyncIntervalMinutes: 0 });
+    const intervalWritten = JSON.parse(await readFile(join(tempRoot, 'settings.json'), 'utf8'));
+    assert.equal(intervalWritten.autoSyncIntervalMinutes, 0);
+    assert.equal(intervalWritten.autoSyncIntervalCustomized, true, 'explicit save marks the interval as customized');
+    const intervalReloaded = await new SettingsStore({ dataDir: tempRoot }).load();
+    assert.equal(intervalReloaded.autoSyncIntervalMinutes, 0, 'explicitly disabled interval survives reload');
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }

@@ -10,7 +10,7 @@ import { PACKAGE_ID } from '../../minimax-plugin-marketplace/miniapp/node/lib/ab
 import { start } from '../../minimax-plugin-marketplace/miniapp/node/server.mjs';
 import { buildPluginZip, sha256Hex } from '../helpers.mjs';
 import { state } from '../fixtures/marketplace-server.mjs';
-import { githubApiRoutes, routeBuffer, routeJson } from '../fixtures/http.mjs';
+import { githubApiRoutes, routeBuffer, routeJson, routes } from '../fixtures/http.mjs';
 
 function releaseDoc({ tag = 'v1.1.0', assets = [], draft = false, prerelease = false } = {}) {
   return { tag_name: tag, name: tag, draft, prerelease, assets };
@@ -355,6 +355,33 @@ test('self-update: release zip check, apply, github link, sync integration and d
       assert.equal(await manifestVersion(), '1.0.0');
       assert.equal(existsSync(join(installRoot, 'OLD.txt')), true);
       assert.deepEqual(await stagingResidue(), []);
+
+      // Periodic checks are deduplicated: only state changes produce a log entry.
+      const selfUpdateLogs = async () => (await call('GET', '/api/logs?category=self-update&limit=500')).body.entries;
+      const availableLogs = (entries) =>
+        entries.filter(
+          (entry) =>
+            entry.message === 'self-update checked' &&
+            entry.meta &&
+            entry.meta.updateAvailable === true &&
+            entry.meta.latestVersion === '1.1.0',
+        ).length;
+      assert.equal(availableLogs(await selfUpdateLogs()), 1, 'update-available check is logged once');
+      await setSettings({ selfUpdateUrl: httpBase + '/self/releases/1.1.json' });
+      await call('POST', '/api/self-update/check');
+      assert.equal(availableLogs(await selfUpdateLogs()), 2, 'signature change is logged again');
+      await call('POST', '/api/self-update/check');
+      assert.equal(availableLogs(await selfUpdateLogs()), 2, 'identical repeated checks are not logged');
+      await setSettings({ selfUpdateUrl: httpBase + '/self/releases/1.0.json' });
+      await call('POST', '/api/self-update/check');
+      await call('POST', '/api/self-update/check');
+      assert.equal(availableLogs(await selfUpdateLogs()), 2, 'up-to-date checks are not logged');
+      assert.ok(
+        (await selfUpdateLogs()).some(
+          (entry) => entry.message === 'self-update checked' && entry.level === 'warn' && entry.meta && entry.meta.errorCode,
+        ),
+        'failed checks are still logged',
+      );
     });
 
     await t.test('apply failures leave the installed plugin and runtime copy intact and clean staging', async () => {
@@ -453,7 +480,7 @@ test('self-update: release zip check, apply, github link, sync integration and d
       githubApiRoutes.delete(apiPath);
     });
 
-    await t.test('sync auto-runs self-update only when enabled', async () => {
+    await t.test('sync no longer self-updates and check auto-applies when enabled', async () => {
       routeBuffer('/self/checksums/self-1.3.0.zip.sha256', Buffer.from(sha130 + '  ' + PACKAGE_ID + '-1.3.0.zip\n'), 'text/plain');
       routeJson(
         '/self/releases/1.3.json',
@@ -471,43 +498,84 @@ test('self-update: release zip check, apply, github link, sync integration and d
         autoUpdateInstalled: false,
         autoCleanDownloads: false,
       });
+      // 同步只刷新源：即使开启自我更新也不再执行自我更新。
       const enabledSync = await call('POST', '/api/sync');
       assert.equal(enabledSync.status, 200, JSON.stringify(enabledSync.body));
       assert.equal(enabledSync.body.ok, true);
-      assert.deepEqual(enabledSync.body.selfUpdate, {
-        checked: true,
-        updated: true,
-        fromVersion: '1.2.0',
-        toVersion: '1.3.0',
+      assert.equal(Object.prototype.hasOwnProperty.call(enabledSync.body, 'selfUpdate'), false, 'sync no longer self-updates');
+      assert.equal(await manifestVersion(), '1.2.0', 'sync leaves the installed plugin untouched');
+      const stateText = await readFile(join(dataDir, 'sync-state.json'), 'utf8');
+      const persisted = JSON.parse(stateText);
+      assert.equal(Object.prototype.hasOwnProperty.call(persisted.lastResult, 'selfUpdate'), false);
+      assert.equal(persisted.lastResult.triggeredBy, 'manual');
+
+      // 自动更新失败：清单版本合法但更新包缺少图标，check 仍报告可用更新，autoUpdate 携带错误。
+      const brokenZip = buildPluginZip({ name: PACKAGE_ID, version: '1.2.5', remove: ['icon.png'] });
+      routeBuffer('/self/packages/self-1.2.5.zip', brokenZip, 'application/zip');
+      routeJson(
+        '/self/releases/1.2.5.json',
+        releaseDoc({
+          tag: 'v1.2.5',
+          assets: [
+            zipAsset(PACKAGE_ID + '-1.2.5.zip', httpBase + '/self/packages/self-1.2.5.zip', {
+              digest: 'sha256:' + sha256Hex(brokenZip),
+            }),
+          ],
+        }),
+      );
+      await setSettings({
+        selfUpdateUrl: httpBase + '/self/releases/1.2.5.json',
+        selfUpdateEnabled: true,
+        autoUpdateInstalled: false,
+        autoCleanDownloads: false,
       });
+      const trashBeforeFailure = (await trashSelfDirs()).length;
+      const failedCheck = await call('POST', '/api/self-update/check');
+      assert.equal(failedCheck.status, 200, JSON.stringify(failedCheck.body));
+      assert.equal(failedCheck.body.ok, true);
+      assert.equal(failedCheck.body.error, null);
+      assert.equal(failedCheck.body.updateAvailable, true);
+      assert.equal(failedCheck.body.autoUpdate.ok, false);
+      assert.equal(typeof failedCheck.body.autoUpdate.error.code, 'string');
+      assert.equal(await manifestVersion(), '1.2.0', 'failed auto update keeps the old version');
+      assert.equal((await trashSelfDirs()).length, trashBeforeFailure);
+
+      // 自动更新成功：check 检测到新版本后立即应用并返回结果。
+      await setSettings({
+        selfUpdateUrl: httpBase + '/self/releases/1.3.json',
+        selfUpdateEnabled: true,
+        autoUpdateInstalled: false,
+        autoCleanDownloads: false,
+      });
+      const trashBeforeSuccess = (await trashSelfDirs()).length;
+      const autoCheck = await call('POST', '/api/self-update/check');
+      assert.equal(autoCheck.status, 200, JSON.stringify(autoCheck.body));
+      assert.equal(autoCheck.body.ok, true);
+      assert.equal(autoCheck.body.currentVersion, '1.3.0');
+      assert.equal(autoCheck.body.latestVersion, '1.3.0');
+      assert.equal(autoCheck.body.updateAvailable, false);
+      assert.equal(autoCheck.body.error, null);
+      assert.equal(autoCheck.body.autoUpdate.ok, true);
+      assert.equal(autoCheck.body.autoUpdate.updated, true);
+      assert.equal(autoCheck.body.autoUpdate.fromVersion, '1.2.0');
+      assert.equal(autoCheck.body.autoUpdate.toVersion, '1.3.0');
       assert.equal(await manifestVersion(), '1.3.0');
+      assert.equal((await trashSelfDirs()).length, trashBeforeSuccess + 1, 'auto update backs up the old version');
+      const selfUpdateLogs = (await call('GET', '/api/logs?category=self-update&limit=500')).body.entries;
+      assert.ok(selfUpdateLogs.some((entry) => entry.message === 'self-update applied'), 'auto update is logged');
 
-      const upToDateSync = await call('POST', '/api/sync');
-      assert.equal(upToDateSync.status, 200);
-      assert.deepEqual(upToDateSync.body.selfUpdate, {
-        checked: true,
-        updated: false,
-        fromVersion: '1.3.0',
-        toVersion: '1.3.0',
-      });
+      // 已是最新：不再返回 autoUpdate。
+      const recheck = await call('POST', '/api/self-update/check');
+      assert.equal(recheck.status, 200);
+      assert.equal(recheck.body.updateAvailable, false);
+      assert.equal(recheck.body.autoUpdate, undefined);
 
+      // 关闭自动更新，避免影响后续用例。
       await setSettings({
         selfUpdateUrl: httpBase + '/self/releases/1.3.json',
         selfUpdateEnabled: false,
         autoUpdateInstalled: false,
       });
-      const disabledSync = await call('POST', '/api/sync');
-      assert.equal(disabledSync.status, 200);
-      assert.deepEqual(disabledSync.body.selfUpdate, {
-        checked: false,
-        updated: false,
-        fromVersion: '1.3.0',
-        toVersion: null,
-      });
-      const stateText = await readFile(join(dataDir, 'sync-state.json'), 'utf8');
-      const persisted = JSON.parse(stateText);
-      assert.equal(persisted.lastResult.selfUpdate.checked, false);
-      assert.equal(persisted.lastResult.triggeredBy, 'manual');
     });
 
     await t.test('apply succeeds while the runtime copy is the cwd of a child process', async () => {
@@ -559,6 +627,68 @@ test('self-update: release zip check, apply, github link, sync integration and d
         const recheck = await call('POST', '/api/self-update/check');
         assert.equal(recheck.body.currentVersion, '1.4.0');
         assert.equal(recheck.body.updateAvailable, false);
+
+        // Concurrent applies are single-flight: while the first one is downloading, the second
+        // returns a busy error without touching disk.
+        const zip150 = buildPluginZip({ name: PACKAGE_ID, version: '1.5.0' });
+        const sha150 = sha256Hex(zip150);
+        let releaseZip = () => {};
+        const zipGate = new Promise((resolveGate) => {
+          releaseZip = resolveGate;
+        });
+        let markZipRequested = () => {};
+        const zipRequested = new Promise((resolveRequested) => {
+          markZipRequested = resolveRequested;
+        });
+        routes.set('/self/packages/self-1.5.0.zip', async (req, res) => {
+          markZipRequested();
+          await zipGate;
+          res.writeHead(200, { 'content-type': 'application/zip', 'content-length': zip150.length });
+          res.end(zip150);
+        });
+        routeBuffer(
+          '/self/checksums/self-1.5.0.zip.sha256',
+          Buffer.from(sha150 + '  ' + PACKAGE_ID + '-1.5.0.zip\n'),
+          'text/plain',
+        );
+        routeJson(
+          '/self/releases/1.5.json',
+          releaseDoc({
+            tag: 'v1.5.0',
+            assets: [
+              zipAsset(PACKAGE_ID + '-1.5.0.zip', httpBase + '/self/packages/self-1.5.0.zip'),
+              checksumAsset(PACKAGE_ID + '-1.5.0.zip.sha256', httpBase + '/self/checksums/self-1.5.0.zip.sha256'),
+            ],
+          }),
+        );
+        await setSettings({ selfUpdateUrl: httpBase + '/self/releases/1.5.json', autoCleanDownloads: false });
+        const trashBeforeConcurrent = (await trashSelfDirs()).length;
+        const firstApply = call('POST', '/api/self-update/apply');
+        let applied150;
+        try {
+          await zipRequested;
+          const busyApply = await call('POST', '/api/self-update/apply');
+          assert.equal(busyApply.status, 200, JSON.stringify(busyApply.body));
+          assert.equal(busyApply.body.ok, false);
+          assert.equal(busyApply.body.updated, false);
+          assert.deepEqual(busyApply.body.error, {
+            code: 'self-update-busy',
+            message: '自我更新正在进行中',
+          });
+        } finally {
+          releaseZip();
+          applied150 = await firstApply;
+        }
+        assert.equal(applied150.status, 200, JSON.stringify(applied150.body));
+        assert.equal(applied150.body.ok, true);
+        assert.equal(applied150.body.toVersion, '1.5.0');
+        assert.equal(await manifestVersion(), '1.5.0');
+        assert.equal(
+          (await trashSelfDirs()).length,
+          trashBeforeConcurrent + 1,
+          'concurrent applies create a single trash backup',
+        );
+        assert.deepEqual(await stagingResidue(), []);
       } finally {
         const exited = child.exitCode !== null ? Promise.resolve() : new Promise((resolveExit) => child.once('exit', resolveExit));
         child.kill();

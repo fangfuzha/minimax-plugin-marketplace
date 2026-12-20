@@ -116,7 +116,7 @@ function syncSectionHtml() {
     var err = ui.settingsError ? errorText(ui.settingsError) : t('settings.loadFailed');
     body = placeholderErrorHtml(err, 'retry-settings', 'retry-settings-sync');
   } else {
-    var interval = Number.isInteger(s.autoSyncIntervalMinutes) ? s.autoSyncIntervalMinutes : 0;
+    var interval = Number.isInteger(s.autoSyncIntervalMinutes) ? s.autoSyncIntervalMinutes : 15;
     var intervalValues = AUTO_SYNC_INTERVALS.slice();
     if (intervalValues.indexOf(interval) === -1) intervalValues.push(interval);
     var intervalOptions = intervalValues.map(function (value) {

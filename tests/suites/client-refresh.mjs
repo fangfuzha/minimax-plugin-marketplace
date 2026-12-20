@@ -132,7 +132,7 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
         return jsonResponse(200, { ok: true, dirs: [], totalSizeBytes: 0 });
       }
       if (url === '/api/about' && method === 'GET') {
-        return jsonResponse(200, { ok: true, name: 'minimax-plugin-marketplace', displayName: '插件市场', version: '1.2.0', description: 'demo', repoUrl: 'https://github.com/fangfuzha/minimax-plugin-marketplace' });
+        return jsonResponse(200, { ok: true, name: 'minimax-plugin-marketplace', displayName: '插件市场', version: '1.3.0', description: 'demo', repoUrl: 'https://github.com/fangfuzha/minimax-plugin-marketplace' });
       }
       if (url === '/api/logs?limit=200' && method === 'GET') {
         return jsonResponse(200, { ok: true, entries: [], total: 0 });
@@ -446,6 +446,10 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
       pickerModule.togglePicker('market-source');
       assert.equal(sourceMenu.getAttribute('data-align'), 'end', 'menu right-aligns when it would overflow the right edge');
       assert.equal(sourceMenu.getAttribute('data-flip'), null, 'no vertical flip when there is room below');
+      rectTrigger.getBoundingClientRect = () => ({ left: 20, right: 120, top: 20, bottom: 52, width: 100, height: 32 });
+      pickerModule.positionPickerMenu('market-source');
+      assert.equal(sourceMenu.getAttribute('data-align'), null, 'repositioning recomputes the horizontal alignment after a geometry change');
+      assert.equal(sourceMenu.getAttribute('data-flip'), null, 'repositioning keeps the vertical placement when there is room');
       pickerModule.closePicker(false);
 
       rectTrigger.getBoundingClientRect = () => ({ left: 100, right: 200, top: 560, bottom: 592, width: 100, height: 32 });

@@ -42,8 +42,8 @@ export const FOREGROUND_MODES = [
   { value: 'custom', labelKey: 'settings.foreground.custom' }
 ];
 export const AUTO_SYNC_INTERVALS = [0, 15, 30, 60, 360, 1440];
-export const STORAGE_TARGET_KEYS = ['data', 'downloads', 'cache', 'inbox', 'tmp', 'trash', 'plugins'];
-export const CLEARABLE_STORAGE_TARGETS = ['cache', 'downloads', 'trash', 'tmp', 'inbox'];
+export const STORAGE_TARGET_KEYS = ['data', 'downloads', 'cache', 'logs', 'inbox', 'tmp', 'trash', 'plugins'];
+export const CLEARABLE_STORAGE_TARGETS = ['cache', 'downloads', 'trash', 'tmp', 'inbox', 'logs'];
 
 export const state = { tab: 'market', q: '', category: '', source: '', drawer: null };
 export const data = {
@@ -69,8 +69,9 @@ export const ui = {
   settingsStorageBusy: {}, settingsStorageReport: null,
   pendingClearTarget: null, aboutBusy: false, aboutReport: null,
   selfUpdateLinkBusy: false, selfUpdateLinkReport: null,
-  logsEntries: [], logsTotal: 0, logsLoaded: false,
-  logsLoading: false, logsClearing: false, logsLevel: '', logsError: null, logsReport: null,
+  logsEntries: [], logsTotal: 0, logsStoreTotal: 0, logsCategories: [], logsLoaded: false, logsNextOffset: 0,
+  logsLoading: false, logsLoadingMore: false, logsClearing: false, logsLevel: '', logsError: null, logsReport: null,
+  logsCategory: '', logsQuery: '', logsComposing: false, logsSearchTimer: null,
   pendingLogsClear: false, colorPickerOpen: false
 };
 export const env = { langMode: 'auto', accentMode: 'system', accentCustom: '#007aff', appearanceMode: 'auto', backgroundCustom: '', foregroundMode: 'auto', foregroundCustom: '', hostTheme: null, hostLanguage: null, currentLang: 'zh' };

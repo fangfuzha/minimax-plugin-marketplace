@@ -8,7 +8,7 @@ import { loadInstalled, renderInstalled } from './views/installed.js';
 import { loadSources, renderSources, updateAddButton, setAddError } from './views/sources.js';
 import { renderDrawer } from './views/drawer.js';
 import { renderSettings, enterSettings } from './views/settings.js';
-import { renderLogs, enterLogs } from './views/logs.js';
+import { renderLogs, enterLogs, cancelLogsSearch } from './views/logs.js';
 import { renderConfirmDialog } from './dialogs.js';
 import { renderUpdateIndicators } from './update-indicator.js';
 import { closePicker, positionPickerMenu } from './picker.js';
@@ -73,8 +73,10 @@ function updateRefreshButton() {
 function switchTab(tab) {
   if (!TABS[tab]) return;
   closePicker(false);
+  var fromLogs = state.tab === 'logs' && tab !== 'logs';
   var fromSettings = state.tab === 'settings';
   state.tab = tab;
+  if (fromLogs) cancelLogsSearch();
   renderTabs();
   updateRefreshButton();
   saveViewNow();

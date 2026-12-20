@@ -1,6 +1,6 @@
 import { MarketplaceError } from '../errors.mjs';
 import { readJsonBody, sendJson } from '../http.mjs';
-import { logErrorCode, logEvent } from '../log-service.mjs';
+import { logErrorCode, logErrorReason, logEvent } from '../log-service.mjs';
 import { inspectPackage } from '../packages-inspect.mjs';
 import { installPackage } from '../packages-install.mjs';
 import { exact } from '../router.mjs';
@@ -40,6 +40,7 @@ export function registerPackageRoutes(router) {
         sourceId,
         name,
         code: logErrorCode(err),
+        reason: logErrorReason(err),
       });
       throw err;
     }
@@ -86,6 +87,7 @@ export function registerPackageRoutes(router) {
         name,
         mode,
         code: logErrorCode(err),
+        reason: logErrorReason(err),
       });
       throw err;
     }

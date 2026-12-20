@@ -9,6 +9,7 @@ var TARGET_KEYS = {
   data: 'settings.storage.target.data',
   downloads: 'settings.storage.target.downloads',
   cache: 'settings.storage.target.cache',
+  logs: 'settings.storage.target.logs',
   inbox: 'settings.storage.target.inbox',
   tmp: 'settings.storage.target.tmp',
   trash: 'settings.storage.target.trash',

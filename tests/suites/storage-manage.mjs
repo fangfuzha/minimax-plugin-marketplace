@@ -17,18 +17,19 @@ test('storage manage: directory listing, stats and open targets', async () => {
   assert.equal(baseline.body.ok, true);
   assert.deepEqual(
     baseline.body.dirs.map((dir) => dir.key),
-    ['data', 'downloads', 'cache', 'inbox', 'tmp', 'trash', 'plugins'],
+    ['data', 'downloads', 'cache', 'logs', 'inbox', 'tmp', 'trash', 'plugins'],
   );
   const pathByKey = Object.fromEntries(baseline.body.dirs.map((dir) => [dir.key, dir.path]));
   assert.equal(pathByKey.data, dataDir);
   assert.equal(pathByKey.downloads, join(dataDir, 'downloads'));
   assert.equal(pathByKey.cache, join(dataDir, 'cache'));
+  assert.equal(pathByKey.logs, join(dataDir, 'logs'));
   assert.equal(pathByKey.inbox, join(dataDir, 'inbox'));
   assert.equal(pathByKey.tmp, join(dataDir, 'tmp'));
   assert.equal(pathByKey.trash, join(dataDir, 'trash'));
   assert.equal(pathByKey.plugins, pluginsDir);
   const beforeByKey = Object.fromEntries(baseline.body.dirs.map((dir) => [dir.key, dir]));
-  for (const key of ['data', 'downloads', 'cache', 'inbox', 'tmp', 'trash']) {
+  for (const key of ['data', 'downloads', 'cache', 'logs', 'inbox', 'tmp', 'trash']) {
     assert.equal(beforeByKey[key].exists, true, key + ' exists');
   }
   assert.equal(
@@ -66,6 +67,11 @@ test('storage manage: directory listing, stats and open targets', async () => {
     assert.equal(opened.body.target, 'cache');
     assert.equal(state.openedDirs[state.openedDirs.length - 1], join(dataDir, 'cache'), 'storage open uses the directory opener');
     assert.equal(state.openedUrls.length, 0, 'storage open never calls the URL external opener');
+    const openedLogs = await api('POST', '/api/storage/open', { target: 'logs' });
+    assert.equal(openedLogs.status, 200, JSON.stringify(openedLogs.body));
+    assert.equal(openedLogs.body.ok, true);
+    assert.equal(openedLogs.body.target, 'logs');
+    assert.equal(state.openedDirs[state.openedDirs.length - 1], join(dataDir, 'logs'), 'storage open supports the logs directory');
     state.openerResult = { ok: false, reason: 'boom' };
     const failed = await api('POST', '/api/storage/open', { target: 'tmp' });
     assert.equal(failed.status, 200);
@@ -202,6 +208,7 @@ test('storage manage: clear only safe targets and report removed files', async (
   const afterClear = await api('GET', '/api/storage');
   assert.equal(afterClear.status, 200);
   const byKey = Object.fromEntries(afterClear.body.dirs.map((dir) => [dir.key, dir]));
+  assert.equal(byKey.logs.exists, true, 'logs directory is untouched by other target clears');
   for (const key of ['tmp', 'trash', 'downloads', 'cache', 'inbox']) {
     assert.equal(byKey[key].exists, true, key + ' still exists');
     assert.equal(byKey[key].fileCount, 0, key + ' empty');

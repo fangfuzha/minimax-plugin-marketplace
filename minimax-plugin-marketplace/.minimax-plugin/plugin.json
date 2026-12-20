@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "minimax-plugin-marketplace",
   "displayName": "插件市场",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "第三方插件市场：添加多个市场源，浏览、校验并安装插件包。",
   "author": "fangfuzha",
   "icon": "icon.png",

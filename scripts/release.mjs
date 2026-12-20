@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 发布打包脚本（纯 Node 内置模块，无第三方依赖）：
-//   node scripts/release.mjs pack [--check-tag v1.2.0] [--out-dir dist]
+//   node scripts/release.mjs pack [--check-tag v1.3.0] [--out-dir dist]
 //
 // 产物（默认 dist/）：
 //   minimax-plugin-marketplace-<version>.zip          确定性 ZIP，扁平根目录

@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { MarketplaceError, errorPayload } from './errors.mjs';
+import { logErrorReason } from './log-service.mjs';
 import { isPlainObject, stripBom } from './paths.mjs';
 
 export const MAX_BODY_BYTES = 256 * 1024;
@@ -229,11 +230,12 @@ export function createRequestListener(router, options) {
           message: String(err?.message ?? err).slice(0, 300),
         });
         const logged = options.logs && typeof options.logs.append === 'function'
-          ? options.logs.append('error', 'request', 'unhandled error', {
+          ? options.logs.append('error', 'request', 'request failed', {
             method: request.method,
             path: url.pathname,
             status: payload.status,
             code: payload.body?.error?.code ?? 'internal-error',
+            reason: logErrorReason(err),
           })
           : null;
         if (logged && typeof logged.catch === 'function') logged.catch(() => {});

@@ -9,10 +9,10 @@ import { loadInstalled, renderInstalled, revealPlugin, updatePlugin, uninstallPl
 import { loadSources, renderSources, setSourcesSection, refreshSource, toggleSource, deleteSource, setAddError, handleAddSource, openSourceDetail, closeSourceDetail, retrySourceDetail, handleSourceDetailKey } from './views/sources.js';
 import { openDrawer, closeDrawer, updateDirectControls, runInspect, runInstall, setDrawerTab, selectVersion, openDetailUrl, openInbox, retryReadme } from './views/drawer.js';
 import { enterSettings, renderSettings, setSettingsSection, activateAccentOption, activateForegroundOption, activateAppearanceOption, handleSettingsRadioKey } from './views/settings.js';
-import { enterLogs, renderLogs, refreshLogs, retryLogs, setLogsLevel, requestClearLogs, clearLogs } from './views/logs.js';
+import { enterLogs, renderLogs, refreshLogs, retryLogs, setLogsLevel, requestClearLogs, clearLogs, applyLogsCategory, loadMoreLogs, handleLogsSearchInput } from './views/logs.js';
 import { confirmKind, renderConfirmDialog, cancelConfirm, acceptConfirm } from './dialogs.js';
 import { cancelColorPicker, confirmColorPicker, isColorPickerOpen, handleColorPickerKey } from './color-picker.js';
-import { togglePicker, closePicker, handlePickerKey, focusPickerTrigger } from './picker.js';
+import { togglePicker, closePicker, handlePickerKey, focusPickerTrigger, positionPickerMenu } from './picker.js';
 import { commitSettingInput, rememberSettingDraft, setSyncInterval, toggleSettingBoolean, clearGithubToken, runSyncNow, runSelfUpdateCheck, runSelfUpdateApply, refreshMarketUpdateStatus, refreshSettings, refreshStorage, refreshAbout, clearStorageTarget, openStorageTarget, openRepo, openSelfUpdateUrl } from './views/settings/actions.js';
 
 hooks.rerenderAll = rerenderAll;
@@ -48,6 +48,7 @@ document.addEventListener('click', function (event) {
     closePicker(false);
     if (pickedId === 'market-category') applyCategoryFilter(pickedValue);
     else if (pickedId === 'market-source') applySourceFilter(pickedValue);
+    else if (pickedId === 'logs-category') { applyLogsCategory(pickedValue); }
     else if (pickedId === 'settings-sync-interval') {
       ui.focusSettings = 'settings-interval';
       setSyncInterval(pickedValue);
@@ -93,6 +94,7 @@ document.addEventListener('click', function (event) {
   else if (action === 'logs-retry') { retryLogs(); }
   else if (action === 'logs-clear') { requestClearLogs(); }
   else if (action === 'logs-filter') { setLogsLevel(target.getAttribute('data-logs-level') || ''); }
+  else if (action === 'logs-load-more') { loadMoreLogs(target); }
   else if (action === 'set-settings-section') { setSettingsSection(target.getAttribute('data-settings-tab')); }
   else if (action === 'set-accent') { activateAccentOption(target, { openPicker: true }); }
   else if (action === 'set-foreground') { activateForegroundOption(target.getAttribute('data-foreground-mode'), { openPicker: true }); }
@@ -150,7 +152,19 @@ $('tablist').addEventListener('keydown', function (event) {
   switchTab(next);
   $('tab-' + next).focus();
 });
-window.addEventListener('resize', updateTablistOrientation);
+// Viewport changes re-orient the tablists and re-anchor an open picker menu.
+function handleViewportChange() {
+  updateTablistOrientation();
+  if (ui.openPicker) positionPickerMenu(ui.openPicker);
+}
+window.addEventListener('resize', handleViewportChange);
+// Scrolling the content area moves the trigger under the menu, so reposition while it is open.
+var contentEl = document.querySelector ? document.querySelector('.content') : null;
+if (contentEl && typeof contentEl.addEventListener === 'function') {
+  contentEl.addEventListener('scroll', function () {
+    if (ui.openPicker) positionPickerMenu(ui.openPicker);
+  }, { passive: true });
+}
 
 $('market-search').addEventListener('input', function (event) {
   state.q = event.target.value;
@@ -220,6 +234,23 @@ if (sourcesPanelEl) {
     var order = ['subscriptions', 'repositories'];
     var idx = nextNavIndex(event.key, order.indexOf(navTab.getAttribute('data-sources-tab')), order.length);
     if (idx !== -1) setSourcesSection(order[idx]);
+  });
+}
+
+var logsPanelEl = $('panel-logs');
+if (logsPanelEl) {
+  logsPanelEl.addEventListener('input', function (event) {
+    var target = event.target;
+    if (!target || target.id !== 'logs-search' || ui.logsComposing) return;
+    handleLogsSearchInput(target.value);
+  });
+  logsPanelEl.addEventListener('compositionstart', function () {
+    ui.logsComposing = true;
+  });
+  logsPanelEl.addEventListener('compositionend', function (event) {
+    ui.logsComposing = false;
+    var target = event.target;
+    if (target && target.id === 'logs-search') handleLogsSearchInput(target.value);
   });
 }
 
@@ -303,6 +334,15 @@ document.addEventListener('visibilitychange', function () {
   }
 });
 window.addEventListener('focus', function () { refreshMarketUpdateStatus({ minIntervalMs: 600000 }); });
+// Periodic background check while the page is visible: with auto self-update on the server applies a new
+// release during the check, so the red dot clears without any user action.
+var UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
+  window.setInterval(function () {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    refreshMarketUpdateStatus({ minIntervalMs: 600000 });
+  }, UPDATE_CHECK_INTERVAL_MS);
+}
 window.addEventListener('pagehide', function () { saveViewNow(); });
 window.addEventListener('offline', function () {
   data.failures.offline = { messageKey: 'offline.disconnected', network: true };

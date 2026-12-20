@@ -102,7 +102,20 @@ export function registerStorageRoutes(router) {
       target = ensureStorageTarget(body.target);
       target = ensureStorageTarget(body.target, CLEARABLE_STORAGE_TARGETS, 'storage-target-not-clearable');
       const dirPath = dirsFor(options)[target];
-      const cleared = await clearDirectoryContents(dirPath);
+      let cleared;
+      if (target === 'logs') {
+        // Log files are managed by LogService: clear its in-memory entries and managed files, then
+        // sweep any leftovers inside the same queued task so a concurrent append cannot be lost.
+        const measured = await measureDirectory(dirPath);
+        if (options.logs && typeof options.logs.clear === 'function') {
+          await options.logs.clear({ sweep: () => clearDirectoryContents(dirPath) });
+          cleared = { removedFiles: measured.fileCount, freedBytes: measured.sizeBytes };
+        } else {
+          cleared = await clearDirectoryContents(dirPath);
+        }
+      } else {
+        cleared = await clearDirectoryContents(dirPath);
+      }
       await logEvent(options.logs, 'info', 'storage', 'storage cleared', {
         target,
         removedFiles: cleared.removedFiles,

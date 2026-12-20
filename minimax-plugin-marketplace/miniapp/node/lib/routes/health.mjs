@@ -2,7 +2,7 @@ import { MarketplaceError } from '../errors.mjs';
 import { sendJson, serveStatic } from '../http.mjs';
 import { exact } from '../router.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 
 export function registerHealthRoutes(router) {
   router.get(

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { DEFAULT_SELF_UPDATE_URL, PACKAGE_ID } from './about.mjs';
 import { MarketplaceError } from './errors.mjs';
 import { isGithubHost, parseGithubRepoUrl } from './github.mjs';
@@ -191,17 +191,40 @@ export async function readCurrentVersion(pluginRoot) {
   }
 }
 
+/**
+ * 解析自我更新真正要替换的安装目录：优先显式 pluginsDir，否则由运行副本 pluginRoot 推导。
+ * 宿主会把安装目录复制到临时运行副本并以它作为 pluginRoot，因此不能直接替换 pluginRoot。
+ */
+export function resolveSelfInstallRoot({ pluginsDir = null, pluginRoot = null } = {}) {
+  if (typeof pluginsDir === 'string' && pluginsDir.trim() !== '') {
+    return join(resolve(pluginsDir), PACKAGE_ID);
+  }
+  if (typeof pluginRoot === 'string' && pluginRoot.trim() !== '') {
+    const root = resolve(pluginRoot);
+    return basename(root) === PACKAGE_ID ? root : join(dirname(root), PACKAGE_ID);
+  }
+  return null;
+}
+
+export async function readInstalledVersion({ pluginsDir = null, pluginRoot = null } = {}) {
+  const installRoot = resolveSelfInstallRoot({ pluginsDir, pluginRoot });
+  return installRoot ? readCurrentVersion(installRoot) : null;
+}
+
 export async function evaluateSelfUpdate({
-  pluginRoot,
+  pluginsDir = null,
+  pluginRoot = null,
   dataDir = null,
   settingsStore = null,
   timeoutMs = FETCH_TIMEOUT_MS,
   selfUpdateUrl = null,
   signal = null,
 } = {}) {
-  const currentVersion = await readCurrentVersion(pluginRoot);
+  const installRoot = resolveSelfInstallRoot({ pluginsDir, pluginRoot });
+  const currentVersion = installRoot ? await readCurrentVersion(installRoot) : null;
   const fail = (error) => ({ ok: false, currentVersion, latestVersion: null, updateAvailable: false, error, release: null });
-  if (!currentVersion) return fail({ code: 'self-manifest-missing', message: '无法读取当前插件版本（.minimax-plugin/plugin.json）' });
+  if (!installRoot || !currentVersion)
+    return fail({ code: 'self-manifest-missing', message: '无法读取安装目录中的当前插件版本（.minimax-plugin/plugin.json）' });
   const settings = settingsStore?.get?.() ?? {};
   const rawUrl = resolveSelfUpdateUrl(selfUpdateUrl);
   if (!rawUrl) return fail({ code: 'invalid-self-update-url', message: '自我更新地址为空' });
@@ -279,14 +302,15 @@ export async function evaluateSelfUpdate({
 }
 
 export async function checkSelfUpdate({
-  pluginRoot,
+  pluginsDir = null,
+  pluginRoot = null,
   dataDir = null,
   settingsStore = null,
   timeoutMs = FETCH_TIMEOUT_MS,
   selfUpdateUrl = null,
   signal = null,
 } = {}) {
-  const result = await evaluateSelfUpdate({ pluginRoot, dataDir, settingsStore, timeoutMs, selfUpdateUrl, signal });
+  const result = await evaluateSelfUpdate({ pluginsDir, pluginRoot, dataDir, settingsStore, timeoutMs, selfUpdateUrl, signal });
   return {
     ok: true,
     currentVersion: result.currentVersion,
@@ -296,8 +320,8 @@ export async function checkSelfUpdate({
   };
 }
 
-async function createSelfStagingDir(pluginRoot, dataDir) {
-  const parent = dirname(pluginRoot);
+async function createSelfStagingDir(installRoot, dataDir) {
+  const parent = dirname(installRoot);
   try {
     await mkdir(parent, { recursive: true });
     return await mkdtemp(join(parent, '.marketplace-self-staging-'));
@@ -308,7 +332,7 @@ async function createSelfStagingDir(pluginRoot, dataDir) {
   }
 }
 
-async function movePluginRootToTrash({ dataDir, pluginRoot }) {
+async function moveInstallRootToTrash({ dataDir, installRoot }) {
   const trashDir = join(dataDir, 'trash');
   await mkdir(trashDir, { recursive: true });
   const base = join(trashDir, 'marketplace-self-' + new Date().toISOString().replace(/[:.]/g, '-'));
@@ -318,19 +342,20 @@ async function movePluginRootToTrash({ dataDir, pluginRoot }) {
     target = base + '-' + counter;
     counter += 1;
   }
-  await renameWithRetry(pluginRoot, target);
+  await renameWithRetry(installRoot, target);
   return target;
 }
 
 export async function applySelfUpdate({
-  pluginRoot,
+  pluginsDir = null,
+  pluginRoot = null,
   dataDir,
   settingsStore = null,
   signal = null,
   timeoutMs = FETCH_TIMEOUT_MS,
   selfUpdateUrl = null,
 } = {}) {
-  const evaluation = await evaluateSelfUpdate({ pluginRoot, dataDir, settingsStore, timeoutMs, selfUpdateUrl, signal });
+  const evaluation = await evaluateSelfUpdate({ pluginsDir, pluginRoot, dataDir, settingsStore, timeoutMs, selfUpdateUrl, signal });
   if (!evaluation.ok) {
     return {
       ok: false,
@@ -363,12 +388,22 @@ export async function applySelfUpdate({
       error: { code: 'self-update-failed', message: '缺少数据目录，无法安装自我更新' },
     };
   }
+  const installRoot = resolveSelfInstallRoot({ pluginsDir, pluginRoot });
+  if (!installRoot) {
+    return {
+      ok: false,
+      currentVersion,
+      latestVersion,
+      updated: false,
+      error: { code: 'self-manifest-missing', message: '无法解析插件安装目录' },
+    };
+  }
   const settings = settingsStore?.get?.() ?? {};
   let stagingDir = null;
   let moved = false;
   try {
     const archive = await ensureArchive({ dataDir, release, signal, version: latestVersion, settings: settingsStore });
-    stagingDir = await createSelfStagingDir(pluginRoot, dataDir);
+    stagingDir = await createSelfStagingDir(installRoot, dataDir);
     await unpackAndValidate({ archive: archive.buffer, dir: stagingDir, expectedName: PACKAGE_ID, layout: archive.layout });
     const stagedVersion = await readCurrentVersion(stagingDir);
     if (stagedVersion !== latestVersion) {
@@ -378,21 +413,21 @@ export async function applySelfUpdate({
         400,
       );
     }
-    const trashedTo = await movePluginRootToTrash({ dataDir, pluginRoot });
+    const trashedTo = await moveInstallRootToTrash({ dataDir, installRoot });
     try {
-      await renameWithRetry(stagingDir, pluginRoot);
+      await renameWithRetry(stagingDir, installRoot);
       moved = true;
     } catch (err) {
       try {
-        await renameWithRetry(trashedTo, pluginRoot);
+        await renameWithRetry(trashedTo, installRoot);
       } catch (rollbackErr) {
         throw new MarketplaceError(
           'self-update-failed',
-          '替换插件目录失败且回滚失败: ' + (rollbackErr?.message ?? rollbackErr),
+          '替换安装目录失败且回滚失败: ' + (rollbackErr?.message ?? rollbackErr),
           400,
         );
       }
-      throw new MarketplaceError('self-update-failed', '替换插件目录失败，已回滚旧版本: ' + (err?.message ?? err), 400);
+      throw new MarketplaceError('self-update-failed', '替换安装目录失败，已回滚旧版本: ' + (err?.message ?? err), 400);
     }
     if (settings.autoCleanDownloads === true) {
       await clearDownloadsDir(dataDir).catch(() => {});

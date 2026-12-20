@@ -4,7 +4,7 @@ import { scanInstalledPlugins } from './installed.mjs';
 import { readJsonFile, writeJsonAtomic } from './json-file.mjs';
 import { updatePackage } from './packages-install.mjs';
 import { logErrorCode, logEvent } from './log-service.mjs';
-import { applySelfUpdate, readCurrentVersion } from './self-update.mjs';
+import { applySelfUpdate, readInstalledVersion } from './self-update.mjs';
 import { clearDownloadsDir } from './storage.mjs';
 
 const DEFAULT_TIMERS = {
@@ -223,10 +223,11 @@ export class SyncService {
         }
       }
 
-      const currentVersion = await readCurrentVersion(this.pluginRoot).catch(() => null);
+      const currentVersion = await readInstalledVersion({ pluginsDir: this.pluginsDir, pluginRoot: this.pluginRoot }).catch(() => null);
       if (settings.selfUpdateEnabled === true) {
         try {
           const result = await applySelfUpdate({
+            pluginsDir: this.pluginsDir,
             pluginRoot: this.pluginRoot,
             dataDir: this.dataDir,
             settingsStore: this.settingsStore,

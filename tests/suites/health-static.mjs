@@ -8,7 +8,7 @@ test('health, static client routes and path traversal protection', async () => {
   const health = await api('GET', '/api/health');
   assert.equal(health.status, 200);
   assert.equal(health.body.ok, true);
-  assert.equal(health.body.version, '1.0.0');
+  assert.equal(health.body.version, '1.1.0');
   assert.equal(health.body.pluginsDir, pluginsDir);
   assert.equal(health.body.dataDir, dataDir);
 

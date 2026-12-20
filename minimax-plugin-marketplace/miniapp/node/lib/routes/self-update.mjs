@@ -8,6 +8,7 @@ export function registerSelfUpdateRoutes(router) {
     request.resume?.();
     try {
       const result = await checkSelfUpdate({
+        pluginsDir: options.pluginsDir,
         pluginRoot: options.pluginRoot,
         dataDir: options.dataDir,
         settingsStore: options.settingsStore,
@@ -32,6 +33,7 @@ export function registerSelfUpdateRoutes(router) {
     request.resume?.();
     try {
       const result = await applySelfUpdate({
+        pluginsDir: options.pluginsDir,
         pluginRoot: options.pluginRoot,
         dataDir: options.dataDir,
         settingsStore: options.settingsStore,

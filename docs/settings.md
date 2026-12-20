@@ -27,7 +27,7 @@ v1.14 起设置在原有「前景色 / 背景色 / 主题色 / 语言」（v1.23
 - **自我更新源地址**：固定为官方仓库，只读展示为链接按钮 `.settings-fixed-url`（`data-action="open-self-update-url"`，`settings.sync.selfUpdateUrlLabel` 为标签、`settings.sync.selfUpdateUrlOpen` 为 title），点击 `POST /api/open-repo` 在浏览器打开；请求中按钮禁用并显示「正在打开…」，成功/失败以 `role="status"` 行内提示（`selfUpdateUrlOpened`/`selfUpdateUrlOpenFailed`）。无输入框、无草稿与占位符，地址不可编辑。
 - **检查更新**：`POST /api/self-update/check`，请求中按钮禁用；显示当前版本号、最新版本号与状态（已是最新 / 有可用更新 / 检查失败并显示本地化来源错误，未知 code 回退服务端 message）。
 - **更新红点（v1.27）**：后台静默检查（`refreshMarketUpdateStatus`）成功且 `updateAvailable === true` 时，侧栏设置入口与设置页「同步与更新」标签显示红点；从其他页进入设置会自动定位到本分区。「检查更新」会同步该状态；「立即更新」成功（`updated` 或 `upToDate`）后清除红点，失败保留。检查失败不显示错误、不影响启动。仅后台状态时（`ui.selfUpdateCheck` 为空）本分区仍显示可用更新文案与「立即更新」按钮。
-- **立即更新**：仅当 `updateAvailable === true` 且尚未成功更新时显示；`POST /api/self-update/apply`，请求中禁用。成功替换后显示「已更新到 vX，需重启或重新加载后生效」，并刷新关于/同步信息；已是最新显示对应状态；失败显示本地化原因且保留重试入口。后端在 staging 校验后原子替换插件目录，失败回滚并清理临时目录。
+- **立即更新**：仅当 `updateAvailable === true` 且尚未成功更新时显示；`POST /api/self-update/apply`，请求中禁用。成功替换后显示「已更新到 vX，需重启或重新加载后生效」，并刷新关于/同步信息；已是最新显示对应状态；失败显示本地化原因且保留重试入口。后端在 staging 校验后原子替换安装目录 `pluginsDir/<PACKAGE_ID>`（运行副本不动），失败回滚并清理临时目录。
 
 ## 数据与缓存
 

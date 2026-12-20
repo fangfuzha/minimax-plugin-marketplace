@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -28,33 +29,31 @@ test('self-update: release zip check, apply, github link, sync integration and d
   const pluginRoot = join(tempRoot, 'plugin-root');
   const dataDir = join(tempRoot, 'data');
   const pluginsDir = join(tempRoot, 'plugins');
-  await mkdir(join(pluginRoot, '.minimax-plugin'), { recursive: true });
-  await mkdir(join(pluginRoot, 'miniapp', 'client'), { recursive: true });
-  await writeFile(
-    join(pluginRoot, '.minimax-plugin', 'plugin.json'),
-    JSON.stringify(
-      {
-        schemaVersion: 1,
-        name: PACKAGE_ID,
-        displayName: '插件市场',
-        version: '1.0.0',
-        description: 'self update fixture',
-        author: 'tester',
-        icon: 'icon.png',
-        category: 'Tools',
-        exampleQueries: ['q'],
-        apps: [],
-        mcpServers: [],
-        skills: [],
-        hooks: [],
-      },
-      null,
-      2,
-    ),
-  );
-  await writeFile(join(pluginRoot, 'miniapp', 'client', 'index.html'), '<!doctype html><main>self-update-client</main>');
-  await writeFile(join(pluginRoot, 'OLD.txt'), 'old-version-marker');
+  // 安装目录 = 宿主真实安装位置；pluginRoot = 宿主复制出的临时运行副本（进程 cwd）。
+  const installRoot = join(pluginsDir, PACKAGE_ID);
   await mkdir(pluginsDir, { recursive: true });
+  const initialManifest = {
+    schemaVersion: 1,
+    name: PACKAGE_ID,
+    displayName: '插件市场',
+    version: '1.0.0',
+    description: 'self update fixture',
+    author: 'tester',
+    icon: 'icon.png',
+    category: 'Tools',
+    exampleQueries: ['q'],
+    apps: [],
+    mcpServers: [],
+    skills: [],
+    hooks: [],
+  };
+  for (const root of [installRoot, pluginRoot]) {
+    await mkdir(join(root, '.minimax-plugin'), { recursive: true });
+    await mkdir(join(root, 'miniapp', 'client'), { recursive: true });
+    await writeFile(join(root, '.minimax-plugin', 'plugin.json'), JSON.stringify(initialManifest, null, 2));
+    await writeFile(join(root, 'miniapp', 'client', 'index.html'), '<!doctype html><main>self-update-client</main>');
+    await writeFile(join(root, 'OLD.txt'), 'old-version-marker');
+  }
   // 显式禁用默认 GitHub 加速源：本套件自行启动服务，GitHub 请求由测试夹具拦截。
   await mkdir(dataDir, { recursive: true });
   await writeFile(
@@ -120,9 +119,11 @@ test('self-update: release zip check, apply, github link, sync integration and d
     return res.body;
   };
   const manifestVersion = async () =>
+    JSON.parse(await readFile(join(installRoot, '.minimax-plugin', 'plugin.json'), 'utf8')).version;
+  const runtimeManifestVersion = async () =>
     JSON.parse(await readFile(join(pluginRoot, '.minimax-plugin', 'plugin.json'), 'utf8')).version;
   const stagingResidue = async () => {
-    const parentEntries = (await readdir(dirname(pluginRoot))).filter((entry) => entry.startsWith('.marketplace-self-staging-'));
+    const parentEntries = (await readdir(dirname(installRoot))).filter((entry) => entry.startsWith('.marketplace-self-staging-'));
     let tmpEntries = [];
     try {
       tmpEntries = (await readdir(join(dataDir, 'tmp'))).filter((entry) => entry.startsWith('self-update-'));
@@ -352,11 +353,11 @@ test('self-update: release zip check, apply, github link, sync integration and d
         latestVersion: '1.0.0',
       });
       assert.equal(await manifestVersion(), '1.0.0');
-      assert.equal(existsSync(join(pluginRoot, 'OLD.txt')), true);
+      assert.equal(existsSync(join(installRoot, 'OLD.txt')), true);
       assert.deepEqual(await stagingResidue(), []);
     });
 
-    await t.test('apply failures leave pluginRoot intact and clean staging', async () => {
+    await t.test('apply failures leave the installed plugin and runtime copy intact and clean staging', async () => {
       await setSettings({ selfUpdateUrl: httpBase + '/self/releases/badsha.json' });
       const bad = await call('POST', '/api/self-update/apply');
       assert.equal(bad.status, 200, JSON.stringify(bad.body));
@@ -364,6 +365,8 @@ test('self-update: release zip check, apply, github link, sync integration and d
       assert.equal(bad.body.updated, false);
       assert.equal(bad.body.error.code, 'sha256-mismatch');
       assert.equal(await manifestVersion(), '1.0.0');
+      assert.equal(await runtimeManifestVersion(), '1.0.0');
+      assert.equal(existsSync(join(installRoot, 'OLD.txt')), true);
       assert.equal(existsSync(join(pluginRoot, 'OLD.txt')), true);
       assert.deepEqual(await stagingResidue(), []);
 
@@ -373,10 +376,13 @@ test('self-update: release zip check, apply, github link, sync integration and d
       assert.equal(invalid.body.ok, false);
       assert.equal(invalid.body.error.code, 'invalid-self-update-url');
       assert.equal(await manifestVersion(), '1.0.0');
+      assert.equal(await runtimeManifestVersion(), '1.0.0');
+      assert.equal(existsSync(join(installRoot, 'OLD.txt')), true);
+      assert.equal(existsSync(join(pluginRoot, 'OLD.txt')), true);
       assert.deepEqual(await trashSelfDirs(), []);
     });
 
-    await t.test('apply replaces pluginRoot atomically from release zip and auto-cleans downloads', async () => {
+    await t.test('apply replaces the installed plugin directory atomically from release zip and auto-cleans downloads', async () => {
       await setSettings({ selfUpdateUrl: httpBase + '/self/releases/1.1.json', autoCleanDownloads: true });
       await mkdir(join(dataDir, 'downloads'), { recursive: true });
       await writeFile(join(dataDir, 'downloads', 'pre-existing.bin'), Buffer.from('old-download'));
@@ -390,8 +396,10 @@ test('self-update: release zip check, apply, github link, sync integration and d
         restartRequired: true,
       });
       assert.equal(await manifestVersion(), '1.1.0');
-      assert.equal(existsSync(join(pluginRoot, 'OLD.txt')), false, 'old plugin files replaced');
-      assert.equal(existsSync(join(pluginRoot, 'icon.png')), true);
+      assert.equal(existsSync(join(installRoot, 'OLD.txt')), false, 'old plugin files replaced');
+      assert.equal(existsSync(join(installRoot, 'icon.png')), true);
+      assert.equal(await runtimeManifestVersion(), '1.0.0', 'runtime copy is left untouched');
+      assert.equal(existsSync(join(pluginRoot, 'OLD.txt')), true, 'runtime copy keeps its files');
       const trashDirs = await trashSelfDirs();
       assert.equal(trashDirs.length, 1, JSON.stringify(trashDirs));
       const trashedDir = join(dataDir, 'trash', trashDirs[0]);
@@ -500,6 +508,62 @@ test('self-update: release zip check, apply, github link, sync integration and d
       const persisted = JSON.parse(stateText);
       assert.equal(persisted.lastResult.selfUpdate.checked, false);
       assert.equal(persisted.lastResult.triggeredBy, 'manual');
+    });
+
+    await t.test('apply succeeds while the runtime copy is the cwd of a child process', async () => {
+      const zip140 = buildPluginZip({ name: PACKAGE_ID, version: '1.4.0' });
+      const sha140 = sha256Hex(zip140);
+      routeBuffer('/self/packages/self-1.4.0.zip', zip140, 'application/zip');
+      routeBuffer(
+        '/self/checksums/self-1.4.0.zip.sha256',
+        Buffer.from(sha140 + '  ' + PACKAGE_ID + '-1.4.0.zip\n'),
+        'text/plain',
+      );
+      routeJson(
+        '/self/releases/1.4.json',
+        releaseDoc({
+          tag: 'v1.4.0',
+          assets: [
+            zipAsset(PACKAGE_ID + '-1.4.0.zip', httpBase + '/self/packages/self-1.4.0.zip'),
+            checksumAsset(PACKAGE_ID + '-1.4.0.zip.sha256', httpBase + '/self/checksums/self-1.4.0.zip.sha256'),
+          ],
+        }),
+      );
+      // 子进程以运行副本为 cwd：Windows 上重命名/删除该目录会 EBUSY，自我更新必须不触碰它。
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+        cwd: pluginRoot,
+        stdio: 'ignore',
+      });
+      try {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 400));
+        await setSettings({
+          selfUpdateUrl: httpBase + '/self/releases/1.4.json',
+          autoCleanDownloads: false,
+        });
+        const applied = await call('POST', '/api/self-update/apply');
+        assert.equal(applied.status, 200, JSON.stringify(applied.body));
+        assert.deepEqual(applied.body, {
+          ok: true,
+          updated: true,
+          fromVersion: '1.3.0',
+          toVersion: '1.4.0',
+          restartRequired: true,
+        });
+        assert.equal(await manifestVersion(), '1.4.0');
+        assert.equal(existsSync(join(installRoot, 'OLD.txt')), false);
+        assert.equal(existsSync(join(installRoot, 'icon.png')), true);
+        assert.equal(await runtimeManifestVersion(), '1.0.0');
+        assert.equal(existsSync(join(pluginRoot, 'OLD.txt')), true);
+        assert.deepEqual(await stagingResidue(), []);
+
+        const recheck = await call('POST', '/api/self-update/check');
+        assert.equal(recheck.body.currentVersion, '1.4.0');
+        assert.equal(recheck.body.updateAvailable, false);
+      } finally {
+        const exited = child.exitCode !== null ? Promise.resolve() : new Promise((resolveExit) => child.once('exit', resolveExit));
+        child.kill();
+        await Promise.race([exited, new Promise((resolveTimeout) => setTimeout(resolveTimeout, 1000))]);
+      }
     });
   } finally {
     try {

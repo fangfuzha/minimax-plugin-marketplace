@@ -107,7 +107,7 @@ test('client UI ships modular bilingual assets, settings language control and no
   const manifestRaw = await readFile(join(packageRoot, '.minimax-plugin', 'plugin.json'), 'utf8');
   const manifest = JSON.parse(manifestRaw);
   assert.equal(manifest.author, 'fangfuzha', 'manifest author updated');
-  assert.equal(manifest.version, '1.0.0', 'manifest version bumped to 1.0.0');
+  assert.equal(manifest.version, '1.1.0', 'manifest version bumped to 1.1.0');
   assert.equal(manifest.icon, 'icon.png', 'manifest declares light icon');
   assert.equal(manifest.darkIcon, 'icon-dark.png', 'manifest declares dark icon');
   assert.ok(manifestRaw.includes('"darkIcon": "icon-dark.png"'), 'manifest serializes darkIcon declaration');

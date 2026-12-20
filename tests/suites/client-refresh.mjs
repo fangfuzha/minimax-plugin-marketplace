@@ -131,7 +131,7 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
         return jsonResponse(200, { ok: true, dirs: [], totalSizeBytes: 0 });
       }
       if (url === '/api/about' && method === 'GET') {
-        return jsonResponse(200, { ok: true, name: 'minimax-plugin-marketplace', displayName: '插件市场', version: '1.0.0', description: 'demo', repoUrl: 'https://github.com/fangfuzha/minimax-plugin-marketplace' });
+        return jsonResponse(200, { ok: true, name: 'minimax-plugin-marketplace', displayName: '插件市场', version: '1.1.0', description: 'demo', repoUrl: 'https://github.com/fangfuzha/minimax-plugin-marketplace' });
       }
       if (url === '/api/logs?limit=200' && method === 'GET') {
         return jsonResponse(200, { ok: true, entries: [], total: 0 });

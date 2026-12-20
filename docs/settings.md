@@ -32,9 +32,9 @@ v1.14 起设置在原有「前景色 / 背景色 / 主题色 / 语言」（v1.23
 ## 数据与缓存
 
 - **自动删除安装包**：`role="switch"` 开关绑定 `autoCleanDownloads`，提交即保存；安装/更新/自我更新成功后自动清空 `downloads/`。
-- **目录列表**：来自 `GET /api/storage` 的 `dirs[]`，顺序为 `data`（数据目录）、`downloads`（安装包下载）、`cache`（缓存）、`inbox`（收件箱）、`tmp`（临时文件）、`trash`（回收站）、`plugins`（插件目录）。每行展示标签、完整路径（单行省略，`title` 为完整路径）与格式化大小（KB/MB；目录不存在或未知显示 `—`）；分区顶部显示 `totalSizeBytes` 总计与「刷新」按钮。
-- **打开目录**：所有 key 均可点击「打开」，`POST /api/storage/open { target }`；成功/失败都在分区内以 `role="status"` 提示（失败带原因）。后端使用 `directoryOpener`：仅宿主显式提供 `context.openDirectory` 时调用它，否则调用本地 `openDirectory`（Windows 使用 `explorer.exe` + `windowsHide:false`，macOS `open`，Linux `xdg-open`），绝不把目录路径交给宿主 URL 外部打开函数 `context.openExternal`。每行操作区 `.storage-row-actions` 为固定两列网格（`repeat(2, 84px)`，按钮 `width:100%`），使仅有「打开」按钮的行与含「清理」按钮的行在同一列垂直对齐。
-- **清理目录**：仅 `cache`、`downloads`、`trash`、`tmp` 提供「清理」按钮，复用现有 Alert 确认框二次确认（标题/说明/取消/确认清理，Esc 取消并还原焦点）。确认后 `POST /api/storage/clear { target }`，期间按钮禁用，完成后重新请求 `GET /api/storage` 刷新大小并报告删除文件数与释放空间。
+- **目录列表**：来自 `GET /api/storage` 的 `dirs[]`，顺序为 `data`（数据目录）、`downloads`（安装包下载）、`cache`（缓存）、`inbox`（预览目录）、`tmp`（临时文件）、`trash`（回收站）、`plugins`（插件目录）。每行展示标签、完整路径（单行省略，`title` 为完整路径）与格式化大小（KB/MB；目录不存在或未知显示 `—`）；分区顶部显示 `totalSizeBytes` 总计与「刷新」按钮。
+- **打开目录**：所有 key 均可点击「打开」，`POST /api/storage/open { target }`（预览目录行另可带 `entry` 打开具体的已下载条目目录；`entry` 必须是预览目录内已存在的普通目录，否则 400 `invalid-storage-target`）；成功/失败都在分区内以 `role="status"` 提示（失败带原因）。后端使用 `directoryOpener`：仅宿主显式提供 `context.openDirectory` 时调用它，否则调用本地 `openDirectory`（Windows 使用 `explorer.exe` + `windowsHide:false`，macOS `open`，Linux `xdg-open`），绝不把目录路径交给宿主 URL 外部打开函数 `context.openExternal`。每行操作区 `.storage-row-actions` 为固定两列网格（`repeat(2, 84px)`，按钮 `width:100%`），使仅有「打开」按钮的行与含「清理」按钮的行在同一列垂直对齐。
+- **清理目录**：`cache`、`downloads`、`trash`、`tmp` 与预览目录（`inbox`）提供「清理」按钮，复用现有 Alert 确认框二次确认（标题/说明/取消/确认清理，Esc 取消并还原焦点；预览目录的确认文案使用「预览目录」）。确认后 `POST /api/storage/clear { target }`，期间按钮禁用，完成后重新请求 `GET /api/storage` 刷新大小并报告删除文件数与释放空间；清理预览目录会保留空目录并清除详情中的已下载识别状态。
 - 目录数据加载失败显示错误占位与重试，不阻塞自动删除安装包开关及其他分区。
 
 ## 关于

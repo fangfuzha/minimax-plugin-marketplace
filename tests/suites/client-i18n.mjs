@@ -194,9 +194,21 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.ok(drawerJs.includes('function setDrawerTab') && drawerJs.includes('function versionPickerHtml') && drawerJs.includes('data-action="toggle-version-menu"') && drawerJs.includes('data-action="select-version"') && drawerJs.includes('data-focus-key="version-select"') && drawerJs.includes('versionPills('), 'drawer uses a custom version picker with latest/installed marks');
   assert.ok(!drawerJs.includes('<select id="version-select"'), 'drawer no longer renders a native version select');
   assert.ok(drawerJs.includes('function openDetailUrl') && drawerJs.includes("apiFetch('/api/open-url'") && drawerJs.includes("setStatus('status.openLinkFailed'"), 'drawer opens metadata links through the validated API');
+  assert.ok(drawerJs.includes('function inboxVersionInfo') && drawerJs.includes('detail.inboxAlready') && drawerJs.includes('detail.inboxRedownload') && drawerJs.includes('data-action="open-inbox"') && drawerJs.includes("apiFetch('/api/storage/open'") && drawerJs.includes('detail.downloading'), 'drawer recognises downloaded preview versions, opens the preview directory and uses download copy while busy');
+  assert.ok(mainJs.includes("action === 'open-inbox'") && mainJs.includes("getAttribute('data-entry')"), 'main dispatches the open-inbox action with its entry');
   assert.ok(mainJs.includes("action === 'set-drawer-tab'") && mainJs.includes("action === 'toggle-version-menu'") && mainJs.includes("action === 'select-version'") && mainJs.includes("action === 'open-detail-url'"), 'main dispatches drawer navigation, version and link actions');
   assert.ok(!mainJs.includes('changeVersion(event.target.value)'), 'native version select change handler removed');
   assert.ok(zhSource.includes('"detail.tabOverview"') && enSource.includes('"detail.tabOverview"') && zhSource.includes('"status.openLinkFailed"') && enSource.includes('"status.openLinkFailed"'), 'drawer navigation and link status keys exist in both dictionaries');
+  // Install pane: one button spec, a responsive equal-width action grid and a green direct install.
+  const openInboxBtnJs = drawerJs.slice(drawerJs.indexOf('function openInboxButtonHtml'), drawerJs.indexOf('function installResultHtml'));
+  assert.ok(openInboxBtnJs.includes('class="btn btn-secondary"') && !openInboxBtnJs.includes('btn-sm'), 'open preview directory uses the standard .btn size');
+  assert.ok(drawerJs.includes('class="btn btn-success-outline" data-action="install-direct"') && !drawerJs.includes('btn-danger-outline'), 'direct install uses the green outline button');
+  assert.ok(drawerJs.includes('class="install-actions"') && drawerJs.includes('class="result-actions"'), 'install pane and result box expose their action containers');
+  assert.ok(/\.btn-success-outline\s*\{[^}]*color:\s*var\(--mcode-success-text\)/.test(componentsCss) && /\.btn-success-outline:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--mcode-success-soft\)/.test(componentsCss), 'green outline button uses the success tokens');
+  assert.ok(/\.install-direct \.install-title\s*\{[^}]*color:\s*var\(--mcode-success-text\)/.test(viewsCss), 'direct install title is green');
+  assert.ok(/\.install-option\s*\{[^}]*flex-direction:\s*column[^}]*align-items:\s*stretch/.test(viewsCss) && !viewsCss.includes('.install-option > .install-actions'), 'install options stack content above their controls with no legacy horizontal override');
+  assert.ok(/\.install-actions\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(140px,\s*1fr\)\)/.test(viewsCss) && /\.install-actions \.btn\s*\{[^}]*width:\s*100%/.test(viewsCss), 'install actions share an equal-width responsive grid');
+  assert.ok(/\.install-actions \.btn,\s*\.result-actions \.btn,\s*\.direct-row \.btn\s*\{[^}]*min-height:\s*32px[^}]*border-radius:\s*8px/.test(viewsCss), 'install pane buttons share one size spec');
   const markdownJs = get('js/markdown.js');
   assert.ok(markdownJs.includes('export function renderMarkdown') && markdownJs.includes('function escapeHtml') && markdownJs.includes('SAFE_PROTOCOLS') && markdownJs.includes("'http:'") && markdownJs.includes("'https:'"), 'markdown renderer is exported and limited to http(s)');
   assert.ok(drawerJs.includes('function readmePaneHtml') && drawerJs.includes('async function loadReadme') && drawerJs.includes('data-action="retry-readme"') && drawerJs.includes('renderMarkdown(') && drawerJs.includes("readme: 'detail.tabReadme'"), 'drawer renders a README pane backed by the markdown renderer');
@@ -264,7 +276,7 @@ test('client UI ships modular bilingual assets, settings language control and no
   // v1.14 settings data sections: GitHub network, sync/self-update, storage, about.
   assert.ok(stateJs.includes('AUTO_SYNC_INTERVALS = [0, 15, 30, 60, 360, 1440]'), 'auto sync interval presets present');
   assert.ok(stateJs.includes("STORAGE_TARGET_KEYS = ['data', 'downloads', 'cache', 'inbox', 'tmp', 'trash', 'plugins']"), 'storage target keys present');
-  assert.ok(stateJs.includes("CLEARABLE_STORAGE_TARGETS = ['cache', 'downloads', 'trash', 'tmp']"), 'clearable storage targets limited');
+  assert.ok(stateJs.includes("CLEARABLE_STORAGE_TARGETS = ['cache', 'downloads', 'trash', 'tmp', 'inbox']"), 'clearable storage targets include the preview directory');
   assert.ok(stateJs.includes('pendingClearTarget') && stateJs.includes('settingsData') && stateJs.includes('settingsStorage') && stateJs.includes('settingsAbout'), 'settings section state present');
   assert.ok(settingsJs.includes('networkSectionHtml') && settingsJs.includes('syncSectionHtml') && settingsJs.includes('storageSectionHtml') && settingsJs.includes('aboutSectionHtml') && settingsJs.includes('loadSettingsBundle'), 'settings panel includes new sections and loads bundle');
   assert.ok(networkSectionJs.includes('data-settings-section="network"') && networkSectionJs.includes("t('settings.networkTitle')"), 'network section marker and title present');
@@ -549,6 +561,8 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.equal(I18N.en['settings.tabSync'], 'Sync & updates', 'en settings sync tab label');
   assert.equal(I18N.zh['settings.tabStorage'], '数据与缓存', 'zh settings storage tab label');
   assert.equal(I18N.en['settings.tabStorage'], 'Storage & cache', 'en settings storage tab label');
+  assert.equal(I18N.zh['settings.storage.target.inbox'], '预览目录', 'zh preview directory label');
+  assert.equal(I18N.en['settings.storage.target.inbox'], 'Preview directory', 'en preview directory label');
   assert.equal(I18N.zh['settings.tabAbout'], '关于', 'zh settings about tab label');
   assert.equal(I18N.en['settings.tabAbout'], 'About', 'en settings about tab label');
   assert.equal(I18N.zh['logs.confirmClear'], '确认清空', 'zh logs clear confirm label');
@@ -609,6 +623,10 @@ test('client UI ships modular bilingual assets, settings language control and no
   ]) {
     assert.ok(zhKeySet.has(key) && Object.prototype.hasOwnProperty.call(I18N.en, key), 'v1.14 settings key present in zh/en: ' + key);
   }
+  for (const key of ['detail.inboxTitle', 'detail.inboxDesc', 'detail.installInbox', 'detail.inboxRedownload', 'detail.inboxAlready', 'detail.openInbox', 'detail.downloading', 'detail.resultInbox', 'status.installInboxDone', 'status.openInboxFailed']) {
+    assert.ok(zhKeySet.has(key) && Object.prototype.hasOwnProperty.call(I18N.en, key), 'preview directory copy present in zh/en: ' + key);
+  }
+  assert.ok(!zhSource.includes('收件箱'), 'inbox wording removed from zh copy');
   for (const code of [
     'invalid-github-proxy',
     'invalid-github-token',

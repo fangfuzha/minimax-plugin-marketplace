@@ -161,6 +161,23 @@ function normalizeInstalled(raw) {
     updateAvailable: updateAvailable
   };
 }
+function normalizeInbox(raw) {
+  var obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  var versions = Array.isArray(obj.versions) ? obj.versions.filter(function (v) { return typeof v === 'string' && v; }) : [];
+  var entries = [];
+  if (Array.isArray(obj.entries)) {
+    obj.entries.forEach(function (e) {
+      if (!e || typeof e !== 'object') return;
+      var version = typeof e.version === 'string' ? e.version : '';
+      var entry = typeof e.entry === 'string' ? e.entry.trim() : '';
+      if (version && entry) entries.push({ version: version, entry: entry });
+    });
+  }
+  entries.forEach(function (e) {
+    if (versions.indexOf(e.version) === -1) versions.push(e.version);
+  });
+  return { versions: versions, entries: entries };
+}
 function normalizeDetail(payload) {
   var value = unwrap(payload);
   if (!value || typeof value !== 'object') return null;
@@ -185,6 +202,7 @@ function normalizeDetail(payload) {
   var srcRaw = value.source && typeof value.source === 'object' ? value.source : (value.sourceInfo && typeof value.sourceInfo === 'object' ? value.sourceInfo : (rawPlugin.source && typeof rawPlugin.source === 'object' ? rawPlugin.source : (rawPlugin.sourceInfo && typeof rawPlugin.sourceInfo === 'object' ? rawPlugin.sourceInfo : {})));
   var srcInfo = srcRaw.sourceInfo && typeof srcRaw.sourceInfo === 'object' ? srcRaw.sourceInfo : srcRaw;
   var sourceName = firstText(srcInfo.name, entry.sourceName, '');
+  var inboxRaw = rawPlugin.inbox !== undefined ? rawPlugin.inbox : value.inbox;
   var previewUrls = Array.isArray(rawPlugin.previewUrls)
     ? rawPlugin.previewUrls.filter(function (u) { return typeof u === 'string' && u.trim() !== ''; })
     : [];
@@ -192,6 +210,7 @@ function normalizeDetail(payload) {
     entry: entry,
     releases: releases,
     versions: versions,
+    inbox: normalizeInbox(inboxRaw),
     name: entry.name,
     displayName: entry.displayName || entry.name,
     description: entry.description,
@@ -240,7 +259,8 @@ function normalizeInstallResult(raw, mode) {
     name: firstText(obj.name, ''),
     version: firstText(obj.version, ''),
     path: path,
-    guidance: guidance
+    guidance: guidance,
+    inboxEntry: firstText(obj.inboxEntry, '')
   };
 }
 

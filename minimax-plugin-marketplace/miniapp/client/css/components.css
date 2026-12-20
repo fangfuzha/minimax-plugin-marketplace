@@ -153,6 +153,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   color: var(--mcode-danger-text);
 }
 .btn-danger-outline:hover:not(:disabled) { background: var(--mcode-danger-soft); }
+.btn-success-outline {
+  background: transparent;
+  border-color: transparent;
+  color: var(--mcode-success-text);
+}
+.btn-success-outline:hover:not(:disabled) { background: var(--mcode-success-soft); }
 .btn-sm { min-height: 26px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
 .refresh-icon { flex: 0 0 auto; }
 [aria-busy='true'] .refresh-icon { animation: marketplace-refresh-spin 800ms linear infinite; }

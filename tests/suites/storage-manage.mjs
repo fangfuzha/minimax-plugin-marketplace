@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { measureDirectory } from '../../minimax-plugin-marketplace/miniapp/node/lib/storage.mjs';
@@ -81,6 +81,52 @@ test('storage manage: directory listing, stats and open targets', async () => {
     const missingBody = await api('POST', '/api/storage/open', {});
     assert.equal(missingBody.status, 400);
     assert.equal(missingBody.body.error.code, 'invalid-storage-target');
+
+    // inbox: 缺省 entry 打开根目录，entry 打开具体子目录（不创建、不越界）
+    const inboxEntryDir = join(dataDir, 'inbox', 'storage-open-entry');
+    await mkdir(inboxEntryDir, { recursive: true });
+    state.openerResult = { ok: true };
+    state.openedDirs = [];
+    const openEntry = await api('POST', '/api/storage/open', { target: 'inbox', entry: 'storage-open-entry' });
+    assert.equal(openEntry.status, 200, JSON.stringify(openEntry.body));
+    assert.equal(openEntry.body.ok, true);
+    assert.equal(openEntry.body.target, 'inbox');
+    assert.equal(openEntry.body.entry, 'storage-open-entry');
+    assert.deepEqual(state.openedDirs, [inboxEntryDir], 'entry opens the concrete inbox directory');
+
+    state.openedDirs = [];
+    const openRoot = await api('POST', '/api/storage/open', { target: 'inbox' });
+    assert.equal(openRoot.status, 200, JSON.stringify(openRoot.body));
+    assert.equal(openRoot.body.ok, true);
+    assert.equal(openRoot.body.entry, undefined);
+    assert.deepEqual(state.openedDirs, [join(dataDir, 'inbox')], 'missing entry keeps opening the inbox root');
+
+    const openedBeforeInvalid = state.openedDirs.length;
+    for (const badEntry of ['../x', 'a/b', 'a\\b', '.', '..', 'C:\\Windows', '/abs', 'nul\0byte', 'does-not-exist', '', 5, {}, []]) {
+      const bad = await api('POST', '/api/storage/open', { target: 'inbox', entry: badEntry });
+      assert.equal(bad.status, 400, JSON.stringify(badEntry));
+      assert.equal(bad.body.error.code, 'invalid-storage-target', JSON.stringify(badEntry));
+    }
+    const wrongTarget = await api('POST', '/api/storage/open', { target: 'cache', entry: 'storage-open-entry' });
+    assert.equal(wrongTarget.status, 400, JSON.stringify(wrongTarget.body));
+    assert.equal(wrongTarget.body.error.code, 'invalid-storage-target');
+    assert.equal(state.openedDirs.length, openedBeforeInvalid, 'invalid entries never call the opener');
+
+    const linkPath = join(dataDir, 'inbox', 'storage-open-link');
+    let linked = false;
+    try {
+      await symlink(join(dataDir, 'cache'), linkPath, 'dir');
+      linked = true;
+    } catch {
+      linked = false;
+    }
+    if (linked) {
+      const viaLink = await api('POST', '/api/storage/open', { target: 'inbox', entry: 'storage-open-link' });
+      assert.equal(viaLink.status, 400, JSON.stringify(viaLink.body));
+      assert.equal(viaLink.body.error.code, 'invalid-storage-target');
+      assert.equal(state.openedDirs.length, openedBeforeInvalid, 'symlink entries are rejected');
+      await unlink(linkPath);
+    }
   } finally {
     state.openedUrls = prevOpenedUrls;
     state.openedDirs = prevOpenedDirs;
@@ -91,7 +137,7 @@ test('storage manage: directory listing, stats and open targets', async () => {
 test('storage manage: clear only safe targets and report removed files', async () => {
   const { dataDir } = state;
 
-  for (const target of ['data', 'plugins', 'inbox']) {
+  for (const target of ['data', 'plugins']) {
     const refused = await api('POST', '/api/storage/clear', { target });
     assert.equal(refused.status, 400, target);
     assert.equal(refused.body.error.code, 'storage-target-not-clearable');
@@ -110,6 +156,9 @@ test('storage manage: clear only safe targets and report removed files', async (
   await mkdir(join(dataDir, 'cache', 'storage-nested'), { recursive: true });
   await writeFile(join(dataDir, 'cache', 'storage-nested', 'a.bin'), Buffer.alloc(10, 1));
   await writeFile(join(dataDir, 'cache', 'storage-test.bin'), Buffer.alloc(5, 2));
+  await mkdir(join(dataDir, 'inbox', 'storage-inbox-nested'), { recursive: true });
+  await writeFile(join(dataDir, 'inbox', 'storage-inbox.bin'), Buffer.alloc(6, 7));
+  await writeFile(join(dataDir, 'inbox', 'storage-inbox-nested', 'deep.bin'), Buffer.alloc(2, 8));
 
   const clearTmp = await api('POST', '/api/storage/clear', { target: 'tmp' });
   assert.equal(clearTmp.status, 200, JSON.stringify(clearTmp.body));
@@ -138,13 +187,22 @@ test('storage manage: clear only safe targets and report removed files', async (
   assert.ok(clearCache.body.freedBytes >= 15);
   assert.deepEqual(await readdir(join(dataDir, 'cache')), []);
 
+  const clearInbox = await api('POST', '/api/storage/clear', { target: 'inbox' });
+  assert.equal(clearInbox.status, 200, JSON.stringify(clearInbox.body));
+  assert.equal(clearInbox.body.ok, true);
+  assert.equal(clearInbox.body.target, 'inbox');
+  assert.ok(clearInbox.body.removedFiles >= 2);
+  assert.ok(clearInbox.body.freedBytes >= 8);
+  assert.deepEqual(await readdir(join(dataDir, 'inbox')), []);
+  assert.equal(existsSync(join(dataDir, 'inbox')), true, 'cleared inbox is recreated empty');
+
   assert.equal(existsSync(join(dataDir, 'settings.json')), true, 'data root files untouched');
   assert.equal(existsSync(join(dataDir, 'sources.json')), true, 'sources untouched');
 
   const afterClear = await api('GET', '/api/storage');
   assert.equal(afterClear.status, 200);
   const byKey = Object.fromEntries(afterClear.body.dirs.map((dir) => [dir.key, dir]));
-  for (const key of ['tmp', 'trash', 'downloads', 'cache']) {
+  for (const key of ['tmp', 'trash', 'downloads', 'cache', 'inbox']) {
     assert.equal(byKey[key].exists, true, key + ' still exists');
     assert.equal(byKey[key].fileCount, 0, key + ' empty');
     assert.equal(byKey[key].sizeBytes, 0, key + ' size zero');

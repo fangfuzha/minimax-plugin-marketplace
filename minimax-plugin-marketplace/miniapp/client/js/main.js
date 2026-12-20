@@ -7,7 +7,7 @@ import { renderTabs, updateRefreshButton, switchTab, focusSourceInput, refreshCu
 import { loadCatalog, clearFilters } from './views/market.js';
 import { loadInstalled, renderInstalled, revealPlugin, updatePlugin, uninstallPlugin } from './views/installed.js';
 import { loadSources, renderSources, setSourcesSection, refreshSource, toggleSource, deleteSource, setAddError, handleAddSource, openSourceDetail, closeSourceDetail, retrySourceDetail, handleSourceDetailKey } from './views/sources.js';
-import { openDrawer, closeDrawer, updateDirectControls, runInspect, runInstall, setDrawerTab, toggleVersionMenu, closeVersionMenu, selectVersion, openDetailUrl, retryReadme } from './views/drawer.js';
+import { openDrawer, closeDrawer, updateDirectControls, runInspect, runInstall, setDrawerTab, toggleVersionMenu, closeVersionMenu, selectVersion, openDetailUrl, openInbox, retryReadme } from './views/drawer.js';
 import { enterSettings, renderSettings, setSettingsSection, activateAccentOption, activateForegroundOption, activateAppearanceOption, handleSettingsRadioKey } from './views/settings.js';
 import { enterLogs, renderLogs, refreshLogs, retryLogs, setLogsLevel, requestClearLogs, clearLogs } from './views/logs.js';
 import { confirmKind, renderConfirmDialog, cancelConfirm, acceptConfirm } from './dialogs.js';
@@ -43,6 +43,7 @@ document.addEventListener('click', function (event) {
   else if (action === 'refresh-current') { refreshCurrent(); }
   else if (action === 'inspect') { runInspect(); }
   else if (action === 'install-inbox') { runInstall('inbox'); }
+  else if (action === 'open-inbox') { openInbox(target.getAttribute('data-entry') || '', target.getAttribute('data-focus-key') || ''); }
   else if (action === 'install-direct') { runInstall('direct'); }
   else if (action === 'retry-detail') { openDrawer(target.getAttribute('data-source-id'), target.getAttribute('data-name'), null); }
   else if (action === 'set-drawer-tab') { setDrawerTab(target.getAttribute('data-drawer-tab')); }

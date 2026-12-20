@@ -1,6 +1,7 @@
 import { buildCatalog, getPluginDetail, resolvePluginEntry } from '../catalog.mjs';
 import { MarketplaceError } from '../errors.mjs';
 import { decodeSegment, sendJson } from '../http.mjs';
+import { inboxForPlugin } from '../inbox.mjs';
 import { scanInstalledPlugins } from '../installed.mjs';
 import { logErrorCode, logEvent } from '../log-service.mjs';
 import { stripBom } from '../paths.mjs';
@@ -102,6 +103,7 @@ export function registerCatalogRoutes(router) {
     const name = decodeSegment(params[2]);
     const installed = await installedVersionMap(options.pluginsDir);
     const plugin = await getPluginDetail(options.store, installed, sourceId, name);
+    plugin.inbox = await inboxForPlugin(options.dataDir, name);
     sendJson(response, 200, { ok: true, plugin });
   });
 }

@@ -14,12 +14,12 @@ minimax-plugin-marketplace/miniapp/client/
 │   ├── components.css      # 通知/Toast、表单、按钮、徽章、加载/空状态、Alert、设置页、取色窗口、日志页
 │   └── views.css           # 市场卡片、来源卡片、已安装列表、Inspector 详情抽屉
 └── js/
-    ├── main.js             # 启动初始化、hooks 注入、事件绑定总装
-    ├── state.js            # localStorage 键、state/data/ui/env/hooks、视图/缓存读写、格式化、刷新按钮宽度锁定（refreshWidths）
+    ├── main.js             # 启动初始化、hooks 注入、事件绑定总装（含 open-inbox 动作分发）
+    ├── state.js            # localStorage 键、state/data/ui/env/hooks、视图/缓存读写、格式化、刷新按钮宽度锁定（refreshWidths）、可清理存储目标（含 inbox 预览目录）
     ├── api.js              # fetch 封装与统一错误
     ├── dom.js              # $ 选择器、escapeHtml、图标 HTML、焦点辅助
     ├── icons.js            # 全部内联 SVG 图标（currentColor）
-    ├── models.js           # 源/条目/详情/安装结果归一化与选择器（`flattenRepositorySources` 展开独立源 + 订阅子仓库，`sourceById` 兼容 child id）
+    ├── models.js           # 源/条目/详情/安装结果归一化与选择器（`flattenRepositorySources` 展开独立源 + 订阅子仓库，`sourceById` 兼容 child id；`normalizeDetail` 解析 `plugin.inbox` 为 `{ versions, entries }`，缺失/非法回退空数组，`normalizeInstallResult` 保留 `inboxEntry`）
     ├── feedback.js         # 离线横幅与右上角自动消失 Toast
     ├── theme.js            # 宿主 ui 订阅、主题色（accent）预设/自定义派生、背景色四模式与自定义背景派生、前景色文字模式（auto/dark/light/custom）与自定义前景色派生
     ├── color-picker.js     # 自绘 macOS 风格二级取色窗口（前景色/背景色/主题色共用；2D 色域/色相 range/HEX 校验/焦点陷阱）
@@ -28,12 +28,12 @@ minimax-plugin-marketplace/miniapp/client/
     ├── shell.js            # 侧边栏五页签导航（市场/已安装/源/日志 + 左下角设置）、标题栏（设置页隐藏）、面板刷新按钮（源页先调用 POST /api/sources/refresh 刷新全部启用源）、整页重渲染调度；有可用更新时进入设置自动定位同步分区
     ├── update-indicator.js # 市场自身更新红点渲染（侧栏设置入口 + 设置同步标签、无障碍提示与 title）
     ├── i18n/               # zh.js、en.js 字典与 index.js（语言模式、t()、applyLanguage、错误码本地化）
-    └── views/              # market.js / installed.js / sources.js（market 来源筛选只列仓库源并在失效时 `pruneSourceFilter` 清理；订阅子仓库扁平渲染为仓库卡片并可独立启停；源页内部水平导航 `sources-nav`、`ui.sourcesSection` 与 `#sources-conflicts` 冲突警告/卡片冲突徽章）/ drawer.js / settings.js（设置页）/ logs.js（日志页）
+    └── views/              # market.js / installed.js / sources.js（market 来源筛选只列仓库源并在失效时 `pruneSourceFilter` 清理；订阅子仓库扁平渲染为仓库卡片并可独立启停；源页内部水平导航 `sources-nav`、`ui.sourcesSection` 与 `#sources-conflicts` 冲突警告/卡片冲突徽章）/ drawer.js（安装分区按 `plugin.inbox` 识别已下载版本，显示「已下载到预览目录（vX）」徽标、重新下载与打开预览目录按钮，`openInbox(entry)` 调用 `POST /api/storage/open`） / settings.js（设置页）/ logs.js（日志页）
         └── settings/       # 设置数据层与分区子模块（单向依赖，无循环）
             ├── actions.js          # /api/settings、/api/sync、/api/self-update/*、/api/storage*、/api/open-repo（含 openSelfUpdateUrl）数据与动作
             ├── network-section.js  # GitHub 加速源多行文本域与 Token（密码框不回显；默认源/迁移由 settings-store 决定）
             ├── sync-section.js     # 同步间隔、上次同步、立即同步、自动更新开关、自我更新（地址只读链接，点击打开官方仓库）
-            ├── storage-section.js  # 自动删除安装包、目录列表/打开/清理
+            ├── storage-section.js  # 自动删除安装包、目录列表/打开/清理（预览目录行可打开具体条目或根目录、可清理）
             └── about-section.js    # 关于信息与打开源仓库
 ```
 
@@ -50,7 +50,7 @@ minimax-plugin-marketplace/miniapp/node/
 └── lib/
     ├── http.mjs               # JSON 响应、请求信任校验（Host/Origin/X-Requested-With/Content-Type）、请求体解析、静态文件服务
     ├── router.mjs             # 轻量路由与 exact/regex 匹配器
-    ├── routes/                # health.mjs、sources.mjs、catalog.mjs、installed.mjs、packages.mjs、reveal.mjs、settings.mjs、sync.mjs、self-update.mjs、storage.mjs、logs.mjs
+    ├── routes/                # health.mjs、sources.mjs、catalog.mjs、installed.mjs、packages.mjs、reveal.mjs、settings.mjs、sync.mjs、self-update.mjs、storage.mjs（/api/storage/open 可选 inbox entry：单段、位于预览目录内、存在普通目录且非符号链接）、logs.mjs
     ├── errors.mjs             # MarketplaceError 与 errorPayload
     ├── paths.mjs              # 插件名/路径限制、包内路径边界校验
     ├── plugins-dir.mjs        # 解析 pluginsDir：环境变量 → dataDir 的 v2/plugin-data 推导 → dirname(pluginRoot) 回退
@@ -64,19 +64,20 @@ minimax-plugin-marketplace/miniapp/node/
     ├── repo-list.mjs          # .txt 仓库清单解析（上限/注释/去重/空清单合法）与 mergeRepoListEntries/MAX_REPO_LIST_ENTRIES（本地优先、远程合法去重、超限降级仅本地）
     ├── source-store.mjs       # 顶层源（含内置 builtin-repo-list）+ 子仓库源持久化与抓取（dispose/AbortSignal、有界并发、冲突指纹缓存、resolveEffectiveSource 按 sourceId/sourceUrl 解析生效来源，list 源直查为 null；readIndex 对 list 源返回 null；index↔list 切换 _dropIndexCache 清缓存/指纹；builtinRemoteListUrls 候选 main/HEAD/master，远程清单合并与 last-known-good `<dataDir>/builtin-repo-list.remote.txt` 缓存）
     ├── source-conflicts.mjs   # 源索引插件指纹与双向重合度比较（纯函数，指纹按索引对象缓存复用）
-    ├── catalog.mjs            # 聚合目录与插件详情构建（source 过滤仅仓库/child id，list 源 id 返回空 items；详情对 list 源 404 source-not-found）
+    ├── catalog.mjs            # 聚合目录与插件详情构建（source 过滤仅仓库/child id，list 源 id 返回空 items；详情对 list 源 404 source-not-found；详情路由追加 `plugin.inbox`）
+    ├── inbox.mjs              # 扫描 `<dataDir>/inbox/`（预览目录）直接子目录的合法 inbox 标识，按插件名汇总 versions（SemVer 降序）/entries；忽略符号链接、损坏/外来/direct 标识
     ├── github.mjs             # GitHub 仓库链接解析、下载分类与归档剥离/下钻
     ├── download.mjs           # http(s) 下载（限速/超时/大小上限）与 SHA-256
     ├── packages.mjs           # 包层门面（re-export inspect/install/uninstall/update）
     ├── packages-inspect.mjs   # 包检查（resolveRelease/ensureArchive/unpackAndValidate/inspectPackage）
-    ├── packages-install.mjs   # 收件箱/直接安装、更新与卸载
+    ├── packages-install.mjs   # 预览目录下载（inbox，结果含 inboxEntry 与预览目录指引）/直接安装、更新与卸载
     ├── installed.mjs          # 扫描 pluginsDir、安装标识识别、禁用状态只读查询
     ├── markers.mjs            # .minimax-plugin-marketplace.json 标识读写校验
     ├── json-file.mjs          # JSON 原子读写辅助
     ├── log-service.mjs        # 事件日志（脱敏、1000 条环形保留、logs.jsonl 持久化、查询/清空）
     ├── settings-store.mjs     # settings.json 校验/持久化、Token 脱敏与公开字段；selfUpdateUrl 固定官方仓库（忽略旧值/API 修改）
     ├── net.mjs                # GitHub 主机判定、多加速源按序计划、Token 作用域与 safeFetch（DNS 私网校验 + 手动逐跳重定向）
-    ├── storage.mjs            # 存储目录映射、只读测量与白名单清理
+    ├── storage.mjs            # 存储目录映射、只读测量与白名单清理（CLEARABLE 含 inbox 预览目录）
     ├── self-update.mjs        # 自我更新：固定官方仓库 → GitHub Releases latest API，选 ZIP + .sha256/SHA256SUMS/digest 校验，下载缓存并读取 ZIP 内清单版本；staging 校验与原子替换/回滚（仅内部注入 resolveSelfUpdateUrl/selfUpdateUrl）
     ├── sync-service.mjs       # 自动同步定时器、源刷新、managed 插件更新与自我更新编排
     ├── about.mjs              # 插件元数据与源仓库地址常量
@@ -105,6 +106,7 @@ minimax-plugin-marketplace/miniapp/node/
 - `client-settings` 复制前端 JS 树并以 fetch/状态桩验证：并行加载 settings/storage/about、部分更新与非法输入保留草稿、Token 只随请求体发送且不留在状态/渲染/日志并可清除、自动同步间隔与开关、立即同步摘要与 `409 sync-busy` 本地化、检查/立即更新、存储打开/清理与清理白名单、打开源仓库成功/失败。
 - `client-logs` 以 DOM/fetch 桩验证日志页：通过 `switchTab('logs')` 进入页面即请求 `GET /api/logs?limit=200`、页面渲染于 `#panel-logs`（不设 `#app` `inert`、无弹窗头/关闭按钮）、文本转义、级别筛选与筛选空态、刷新 `role="status"`、切换语言重渲染并保留当前标签、加载失败错误态与重试、清空确认框（取消后焦点还原到「清空」按钮/确认后 `POST /api/logs/clear` 与「已清空 N 条日志」）、确认框关闭后 `#app` 恢复可交互。
 - `client-refresh` 以 DOM/fetch 桩验证：市场、设置与日志标签下 `refreshCurrent` 不发请求，市场/日志显示主标题栏而设置页 `toolbar.hidden === true`；`switchTab('settings')` 并行请求 `/api/settings`/`/api/storage`/`/api/about` 并渲染 `#panel-settings`（含顶部 `settings-nav`）、`switchTab('logs')` 请求 `/api/logs?limit=200` 并渲染 `#panel-logs`、语言切换保留当前标签与标题、视图 localStorage 可保存/恢复 `settings`/`logs` 标签；已安装面板内「重新扫描」与源面板内「重新加载源」按钮存在，刷新中两按钮禁用、文字替换为旋转刷新图标并保持点击前宽度（`aria-busy`/`aria-label`）；源标签点击先 `POST /api/sources/refresh`，随后依次重新加载源/目录/已安装，部分失败与成功分别以 Toast 显示数量摘要（含对应 kind 类）、接口失败显示错误但仍重载本地数据；单源刷新先 `POST /api/sources/:id/refresh` 再重载源/目录/已安装。
+- 预览目录（inbox）相关：`storage-manage` 覆盖 inbox 可清理并保留空目录与统计、打开根目录与具体 entry、非法 entry 与符号链接被拒绝且不调用 opener、非 inbox + entry 返回 400；`packages-install` 覆盖 inboxEntry、instructions 预览目录文案、按插件名隔离的 detail inbox、损坏/外来/direct 标识忽略、清空后空数组、direct 无 inboxEntry；`sources-catalog` 覆盖 detail inbox 初始空基线；`client-i18n`/`client-settings`/`client-refresh` 覆盖术语统一为预览目录、预览目录行清理按钮与标签、已下载徽标与切换版本重置、`open-inbox` 请求体（带/不带 entry）、失败 Toast、忙碌禁用、下载忙碌文案与成功后状态更新、结果框打开按钮、direct 无打开按钮。
 - `client-toast` 以 DOM/fetch 桩与 `mock.timers`（仅 fake `setTimeout` 并在 finally 恢复）验证 Toast：`setStatus` 立即显示且无离开态、固定 3600ms 后进入 `toast-leaving` 并在 200ms 退出动画后隐藏且 `ui.status === null`（再次 `renderStatus` 不复现）、新消息覆盖并重置计时（旧定时器不会提前关闭新消息）、语言切换重渲染更新文案但不重置计时。
 - `sources-refresh-all` 覆盖 `POST /api/sources/refresh`：刷新所有启用源（禁用源跳过、仓库清单重新拉取 `.txt` 并对账子源）、单源失败隔离并收集 `errors` 统计、响应返回最新 `sources` 及 `sources refreshed all` 事件日志。
 - `logs` 覆盖后端日志：LogService 脱敏（Token/Bearer/敏感 meta 键/URL 凭据）、倒序/limit/level/category/q 过滤、重启读回、损坏行忽略、1000 条上限裁剪与原子重写、clear；以及 `/api/logs` 参数校验（`invalid-log-query`）、`total` 语义、清空审计条目、启动/设置/包检查/存储清理/同步事件落盘，并断言设置保存的 Token 与非法凭据不出现在日志 API 或 `logs.jsonl` 中。

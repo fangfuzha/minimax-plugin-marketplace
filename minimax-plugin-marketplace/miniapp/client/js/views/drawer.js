@@ -15,7 +15,7 @@ function makeDrawer(sourceId, name, version) {
     sourceId: sourceId, name: name, version: version || null,
     loading: true, error: null, detail: null, cachedNotice: false,
     inspect: null, inspectError: null, installResult: null, installError: null,
-    busy: null, confirm: '', tab: 'overview', versionMenuOpen: false,
+    busy: null, confirm: '', tab: 'overview', versionMenuOpen: false, inboxOpenBusy: false,
     readme: { status: 'idle', url: '', content: '', error: null }
   };
 }
@@ -208,13 +208,31 @@ function confirmHint(d) {
   if (d.confirm !== d.name) return t('detail.directConfirmHintMismatch');
   return t('detail.directConfirmHintOk');
 }
-function installResultHtml(res) {
+function inboxVersionInfo(detail, version) {
+  var inbox = detail && detail.inbox && typeof detail.inbox === 'object' ? detail.inbox : {};
+  var versions = Array.isArray(inbox.versions) ? inbox.versions : [];
+  var entries = Array.isArray(inbox.entries) ? inbox.entries : [];
+  var entry = '';
+  for (var i = 0; i < entries.length; i++) {
+    if (entries[i] && entries[i].version === version && entries[i].entry) { entry = entries[i].entry; break; }
+  }
+  return { downloaded: !!version && (versions.indexOf(version) !== -1 || !!entry), entry: entry };
+}
+function openInboxButtonHtml(d, entry, focusKey) {
+  var busy = !!(d && d.inboxOpenBusy);
+  return '<button type="button" class="btn btn-secondary" data-action="open-inbox"' +
+    (entry ? ' data-entry="' + esc(entry) + '"' : '') +
+    ' data-focus-key="' + esc(focusKey) + '"' + (busy ? ' disabled aria-busy="true"' : '') + '>' +
+    esc(t('detail.openInbox')) + '</button>';
+}
+function installResultHtml(d, res) {
   var inbox = res.mode !== 'direct';
   var html = '<div class="result-box" tabindex="-1" data-focus-key="install-result"><p class="result-title">' + esc(inbox ? t('detail.resultInbox') : t('detail.resultDirect')) + '</p>';
   var label = [res.name, res.version ? 'v' + res.version : ''].filter(Boolean).join(' ');
   if (label) html += '<p class="muted small">' + esc(label) + '</p>';
   if (res.path) html += '<p class="block-label">' + esc(t('detail.resultLocation')) + '</p><code class="path-code">' + esc(res.path) + '</code>';
   if (inbox) html += '<ul class="guidance-list"><li>' + esc(t('detail.resultInboxGuidance')) + '</li></ul>';
+  if (inbox) html += '<div class="result-actions">' + openInboxButtonHtml(d, res.inboxEntry, 'open-inbox-result') + '</div>';
   html += '</div>';
   return html;
 }
@@ -402,15 +420,20 @@ function packagePaneHtml(d) {
 function installPaneHtml(d, versions) {
   if (!versions.length) return '<p class="muted small">' + esc(t('detail.noInstallVersions')) + '</p>';
   var html = '<p class="install-version muted small">' + esc(t('detail.installVersion', { version: d.version ? 'v' + d.version : '—' })) + '</p>';
-  html += '<div class="install-option"><div><p class="install-title">' + esc(t('detail.inboxTitle')) + '</p><p class="muted small">' + esc(t('detail.inboxDesc')) + '</p></div>' +
-    '<button type="button" class="btn btn-primary" data-action="install-inbox" data-focus-key="install-inbox"' + (d.busy ? ' disabled' : '') + '>' + esc(d.busy === 'inbox' ? t('detail.installing') : t('detail.installInbox')) + '</button></div>';
+  var inboxInfo = inboxVersionInfo(d.detail, d.version);
+  var inboxActions = '';
+  if (inboxInfo.downloaded) inboxActions += openInboxButtonHtml(d, inboxInfo.entry, 'open-inbox-pane');
+  inboxActions += '<button type="button" class="btn btn-primary" data-action="install-inbox" data-focus-key="install-inbox"' + (d.busy ? ' disabled' : '') + '>' + esc(d.busy === 'inbox' ? t('detail.downloading') : (inboxInfo.downloaded ? t('detail.inboxRedownload') : t('detail.installInbox'))) + '</button>';
+  html += '<div class="install-option"><div><p class="install-title">' + esc(t('detail.inboxTitle')) + '</p><p class="muted small">' + esc(t('detail.inboxDesc')) + '</p>' +
+    (inboxInfo.downloaded ? '<p class="install-inbox-note"><span class="pill pill-success">' + esc(t('detail.inboxAlready', { version: d.version })) + '</span></p>' : '') +
+    '</div><div class="install-actions">' + inboxActions + '</div></div>';
   html += '<div class="install-option install-direct"><div class="install-direct-head"><p class="install-title">' + esc(t('detail.directTitle')) + '</p><p class="muted small">' + esc(t('detail.directDesc')) + '</p></div>' +
     '<label class="field-label" for="direct-confirm">' + t('detail.directConfirmLabel', { name: esc(d.name) }) + '</label>' +
     '<div class="direct-row"><input id="direct-confirm" type="text" autocomplete="off" spellcheck="false" value="' + esc(d.confirm) + '" placeholder="' + esc(d.name) + '" aria-describedby="direct-confirm-hint" data-focus-key="direct-confirm">' +
-    '<button type="button" class="btn btn-danger-outline" data-action="install-direct" data-focus-key="install-direct"' + (directDisabled(d) ? ' disabled' : '') + '>' + esc(d.busy === 'direct' ? t('detail.installing') : t('detail.installDirect')) + '</button></div>' +
+    '<button type="button" class="btn btn-success-outline" data-action="install-direct" data-focus-key="install-direct"' + (directDisabled(d) ? ' disabled' : '') + '>' + esc(d.busy === 'direct' ? t('detail.installing') : t('detail.installDirect')) + '</button></div>' +
     '<p id="direct-confirm-hint" class="hint">' + esc(confirmHint(d)) + '</p></div>';
   if (d.installError) html += '<div class="inline-error" role="alert">' + esc(t('detail.installFailed', { error: errorText(d.installError) })) + '</div>';
-  if (d.installResult) html += installResultHtml(d.installResult);
+  if (d.installResult) html += installResultHtml(d, d.installResult);
   return html;
 }
 function drawerContentHtml(d, detail) {
@@ -536,6 +559,29 @@ async function openDetailUrl(url) {
     return false;
   }
 }
+async function openInbox(entry, focusKey) {
+  var d = state.drawer;
+  if (!d || d.inboxOpenBusy) return false;
+  d.inboxOpenBusy = true;
+  if (focusKey) ui.focusDrawer = focusKey;
+  renderDrawer();
+  var target = typeof entry === 'string' ? entry.trim() : '';
+  try {
+    var payload = await apiFetch('/api/storage/open', { method: 'POST', body: target ? { target: 'inbox', entry: target } : { target: 'inbox' } });
+    var value = unwrap(payload);
+    if (value && value.ok === false) {
+      setStatus('status.openInboxFailed', { error: openLinkErrorText(value.reason, null) }, 'warning');
+      return false;
+    }
+    return true;
+  } catch (err) {
+    setStatus('status.openInboxFailed', { error: openLinkErrorText(err && err.reason, err) }, 'error');
+    return false;
+  } finally {
+    d.inboxOpenBusy = false;
+    if (state.drawer === d) renderDrawer();
+  }
+}
 function updateDirectControls() {
   var d = state.drawer;
   if (!d) return;
@@ -589,6 +635,15 @@ async function runInspect() {
     renderDrawer();
   }
 }
+function markInboxDownloaded(d, result) {
+  if (!d || !d.detail || !d.version || !result || !result.inboxEntry) return;
+  var inbox = d.detail.inbox && typeof d.detail.inbox === 'object' ? d.detail.inbox : { versions: [], entries: [] };
+  var versions = Array.isArray(inbox.versions) ? inbox.versions.slice() : [];
+  var entries = Array.isArray(inbox.entries) ? inbox.entries.filter(function (e) { return !(e && e.version === d.version); }) : [];
+  if (versions.indexOf(d.version) === -1) versions.push(d.version);
+  entries.push({ version: d.version, entry: result.inboxEntry });
+  d.detail.inbox = { versions: versions, entries: entries };
+}
 async function runInstall(mode) {
   var d = state.drawer;
   if (!d || d.busy || !d.version || !d.detail) return;
@@ -613,6 +668,7 @@ async function runInstall(mode) {
     if (state.drawer === d) {
       d.installResult = normalizeInstallResult(payload, mode);
       d.installError = null;
+      if (mode === 'inbox') markInboxDownloaded(d, d.installResult);
       ui.focusDrawer = 'install-result';
       renderDrawer();
       saveViewNow();
@@ -630,4 +686,4 @@ async function runInstall(mode) {
   }
 }
 
-export { openDrawer, closeDrawer, renderDrawer, changeVersion, updateDirectControls, runInspect, runInstall, setDrawerTab, toggleVersionMenu, closeVersionMenu, selectVersion, openDetailUrl, loadReadme, retryReadme };
+export { openDrawer, closeDrawer, renderDrawer, changeVersion, updateDirectControls, runInspect, runInstall, setDrawerTab, toggleVersionMenu, closeVersionMenu, selectVersion, openDetailUrl, openInbox, loadReadme, retryReadme };

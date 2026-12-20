@@ -1,4 +1,6 @@
-import { mkdir } from 'node:fs/promises';
+import { lstat, mkdir } from 'node:fs/promises';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { MarketplaceError } from '../errors.mjs';
 import { readJsonBody, sendJson } from '../http.mjs';
 import { logErrorCode, logEvent } from '../log-service.mjs';
 import { exact } from '../router.mjs';
@@ -13,6 +15,38 @@ import {
 
 function dirsFor(options) {
   return resolveStorageDirs({ dataDir: options.dataDir, pluginsDir: options.pluginsDir });
+}
+
+function invalidStorageTarget(message) {
+  return new MarketplaceError('invalid-storage-target', message, 400);
+}
+
+/**
+ * Validate an optional inbox entry: one plain path segment that resolves to an existing real
+ * directory directly inside <dataDir>/inbox. Never creates anything, never follows symlinks.
+ */
+async function resolveInboxEntryDir(inboxRoot, entry) {
+  if (typeof entry !== 'string' || entry.length === 0) throw invalidStorageTarget('预览目录条目必须是非空字符串');
+  if (entry === '.' || entry === '..') throw invalidStorageTarget('预览目录条目不能是 . 或 ..');
+  if (entry.includes('/') || entry.includes('\\') || entry.includes('\0') || entry.includes(':')) {
+    throw invalidStorageTarget('预览目录条目必须是单个路径段');
+  }
+  if (isAbsolute(entry)) throw invalidStorageTarget('预览目录条目不能是绝对路径');
+  const resolved = resolve(inboxRoot, entry);
+  const rel = relative(inboxRoot, resolved);
+  if (rel === '' || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
+    throw invalidStorageTarget('预览目录条目超出预览目录');
+  }
+  let info;
+  try {
+    info = await lstat(resolved);
+  } catch {
+    throw invalidStorageTarget('预览目录条目不存在');
+  }
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw invalidStorageTarget('预览目录条目不是普通目录');
+  }
+  return resolved;
 }
 
 export function registerStorageRoutes(router) {
@@ -31,19 +65,29 @@ export function registerStorageRoutes(router) {
 
   router.post(exact('/api/storage/open'), async ({ request, response, options }) => {
     let target = null;
+    let entry = null;
     try {
       const body = await readJsonBody(request);
       target = ensureStorageTarget(body.target);
-      const dirPath = dirsFor(options)[target];
-      await mkdir(dirPath, { recursive: true });
+      const requestedEntry = body.entry;
+      let dirPath;
+      if (requestedEntry !== undefined && requestedEntry !== null) {
+        if (target !== 'inbox') throw invalidStorageTarget('仅预览目录支持 entry');
+        dirPath = await resolveInboxEntryDir(dirsFor(options).inbox, requestedEntry);
+        entry = requestedEntry;
+      } else {
+        dirPath = dirsFor(options)[target];
+        await mkdir(dirPath, { recursive: true });
+      }
       const opened = await options.directoryOpener(dirPath);
+      const fields = entry ? { target, entry } : { target };
       if (opened?.ok) {
-        await logEvent(options.logs, 'info', 'storage', 'storage opened', { target });
-        sendJson(response, 200, { ok: true, target });
+        await logEvent(options.logs, 'info', 'storage', 'storage opened', fields);
+        sendJson(response, 200, { ok: true, ...fields });
       } else {
         const reason = opened?.reason ?? 'open-failed';
-        await logEvent(options.logs, 'warn', 'storage', 'storage open failed', { target, reason });
-        sendJson(response, 200, { ok: false, target, reason });
+        await logEvent(options.logs, 'warn', 'storage', 'storage open failed', { ...fields, reason });
+        sendJson(response, 200, { ok: false, ...fields, reason });
       }
     } catch (err) {
       await logEvent(options.logs, 'warn', 'storage', 'storage open failed', { target, code: logErrorCode(err) });

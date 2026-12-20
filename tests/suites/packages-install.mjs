@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { MARKER_FILENAME } from '../../minimax-plugin-marketplace/miniapp/node/lib/markers.mjs';
 import { api, state } from '../fixtures/marketplace-server.mjs';
 
 test('install inbox: unpack to inbox, failures leave no residue', async () => {
@@ -23,7 +24,10 @@ test('install inbox: unpack to inbox, failures leave no residue', async () => {
   assert.equal(inbox.body.path, expectedPath);
   assert.equal(inbox.body.manifest.name, 'demo-plugin');
   assert.equal(inbox.body.permissions.miniApp, true);
+  assert.equal(inbox.body.inboxEntry, 'demo-plugin-1.0.0');
   assert.ok(typeof inbox.body.instructions === 'string' && inbox.body.instructions.includes(expectedPath));
+  assert.ok(inbox.body.instructions.includes('预览目录'));
+  assert.equal(inbox.body.instructions.includes('收件箱'), false, 'user-facing inbox wording is gone');
   assert.equal(existsSync(join(expectedPath, '.minimax-plugin', 'plugin.json')), true);
   assert.equal(existsSync(join(expectedPath, 'icon.png')), true);
   assert.equal(existsSync(join(expectedPath, 'skills', 'demo', 'SKILL.md')), true);
@@ -36,6 +40,58 @@ test('install inbox: unpack to inbox, failures leave no residue', async () => {
   assert.equal(defaultMode.status, 200, JSON.stringify(defaultMode.body));
   assert.equal(defaultMode.body.mode, 'inbox');
   assert.equal(defaultMode.body.path, join(dataDir, 'inbox', 'plain-plugin-1.0.0'));
+  assert.equal(defaultMode.body.inboxEntry, 'plain-plugin-1.0.0');
+
+  // 详情接口带出预览目录中已下载的版本（按插件名隔离）
+  const demoDetail = await api('GET', '/api/plugin/' + sourceMainId + '/demo-plugin');
+  assert.equal(demoDetail.status, 200, JSON.stringify(demoDetail.body));
+  assert.deepEqual(demoDetail.body.plugin.inbox, {
+    versions: ['1.0.0'],
+    entries: [{ version: '1.0.0', entry: 'demo-plugin-1.0.0' }],
+  });
+  const plainDetail = await api('GET', '/api/plugin/' + sourceMainId + '/plain-plugin');
+  assert.deepEqual(plainDetail.body.plugin.inbox, {
+    versions: ['1.0.0'],
+    entries: [{ version: '1.0.0', entry: 'plain-plugin-1.0.0' }],
+  });
+  const secondDetail = await api('GET', '/api/plugin/' + sourceMainId + '/second-plugin');
+  assert.deepEqual(secondDetail.body.plugin.inbox, { versions: [], entries: [] }, 'other plugins stay empty');
+
+  // 损坏/外来/直接安装标识与非目录条目都被忽略
+  const inboxRoot = join(dataDir, 'inbox');
+  const fakeMarker = {
+    schemaVersion: 1,
+    installedBy: 'minimax-plugin-marketplace',
+    name: 'demo-plugin',
+    version: '9.9.9',
+    installMode: 'inbox',
+    installedAt: new Date().toISOString(),
+    sha256: 'd'.repeat(64),
+    source: null,
+  };
+  await mkdir(join(inboxRoot, 'fake-no-marker'), { recursive: true });
+  await writeFile(join(inboxRoot, 'fake-no-marker', 'note.txt'), 'no marker', 'utf8');
+  await mkdir(join(inboxRoot, 'fake-bad-marker'), { recursive: true });
+  await writeFile(join(inboxRoot, 'fake-bad-marker', MARKER_FILENAME), '{ not json', 'utf8');
+  await mkdir(join(inboxRoot, 'fake-direct-marker'), { recursive: true });
+  await writeFile(join(inboxRoot, 'fake-direct-marker', MARKER_FILENAME), JSON.stringify({ ...fakeMarker, installMode: 'direct' }), 'utf8');
+  await mkdir(join(inboxRoot, 'fake-foreign-marker'), { recursive: true });
+  await writeFile(join(inboxRoot, 'fake-foreign-marker', MARKER_FILENAME), JSON.stringify({ ...fakeMarker, installedBy: 'someone-else' }), 'utf8');
+  await mkdir(join(inboxRoot, 'fake-inbox-marker'), { recursive: true });
+  await writeFile(join(inboxRoot, 'fake-inbox-marker', MARKER_FILENAME), JSON.stringify(fakeMarker), 'utf8');
+  await writeFile(join(inboxRoot, 'fake-plain-file'), 'not a directory', 'utf8');
+  const mixedDetail = await api('GET', '/api/plugin/' + sourceMainId + '/demo-plugin');
+  assert.deepEqual(mixedDetail.body.plugin.inbox.versions, ['9.9.9', '1.0.0']);
+  assert.deepEqual(mixedDetail.body.plugin.inbox.entries, [
+    { version: '9.9.9', entry: 'fake-inbox-marker' },
+    { version: '1.0.0', entry: 'demo-plugin-1.0.0' },
+  ]);
+
+  // 清空预览目录后详情回到空数组
+  const clearedInbox = await api('POST', '/api/storage/clear', { target: 'inbox' });
+  assert.equal(clearedInbox.status, 200, JSON.stringify(clearedInbox.body));
+  const emptyDetail = await api('GET', '/api/plugin/' + sourceMainId + '/demo-plugin');
+  assert.deepEqual(emptyDetail.body.plugin.inbox, { versions: [], entries: [] });
 
   const badMode = await api('POST', '/api/install', { sourceId: sourceMainId, name: 'demo-plugin', version: '1.0.0', mode: 'weird' });
   assert.equal(badMode.status, 400);
@@ -102,6 +158,7 @@ test('install direct: confirm guard, atomic write, already-installed, installed 
   assert.equal(direct.status, 200, JSON.stringify(direct.body));
   assert.equal(direct.body.ok, true);
   assert.equal(direct.body.mode, 'direct');
+  assert.equal(direct.body.inboxEntry, undefined, 'direct installs do not report an inbox entry');
   const targetDir = join(pluginsDir, 'demo-plugin');
   assert.equal(direct.body.path, targetDir);
   assert.equal(existsSync(join(targetDir, '.minimax-plugin', 'plugin.json')), true);

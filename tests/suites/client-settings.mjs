@@ -338,7 +338,9 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
     // Storage open/clear and whitelist rendering.
     const storageHtml = storage.storageSectionHtml();
     assert.equal((storageHtml.match(/data-action="storage-open"/g) || []).length, 7, 'all storage targets can be opened');
-    assert.equal((storageHtml.match(/data-action="storage-clear"/g) || []).length, 4, 'only clearable storage targets show clear');
+    assert.equal((storageHtml.match(/data-action="storage-clear"/g) || []).length, 5, 'clearable storage targets (including the preview directory) show clear');
+    assert.ok(storageHtml.includes('data-action="storage-clear" data-target="inbox"'), 'preview directory row offers clear');
+    assert.ok(storageHtml.includes('>预览目录</span>'), 'preview directory row uses the new label');
     assert.ok(storageHtml.includes('title="C:/data/cache"'));
     await actions.openStorageTarget('cache');
     assert.equal(ui.settingsStorageReport.kind, 'opened');
@@ -351,6 +353,12 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
     assert.equal(ui.settingsStorageReport.removedFiles, 3);
     assert.equal(ui.settingsStorage.dirs.find((dir) => dir.key === 'cache').sizeBytes, 0);
     assert.ok(storage.storageSectionHtml().includes('已清理缓存'));
+    await actions.clearStorageTarget('inbox');
+    const inboxClearRequest = requests.filter((r) => r.url === '/api/storage/clear' && r.body && r.body.target === 'inbox').pop();
+    assert.ok(inboxClearRequest, 'clearing the preview directory posts its target');
+    assert.equal(ui.settingsStorageReport.kind, 'cleared');
+    assert.ok(storage.storageSectionHtml().includes('已清理预览目录'), 'preview directory clear report uses the new label');
+    assert.equal(i18n.t('settings.storage.target.inbox'), '预览目录', 'confirm dialog label resolves to the preview directory');
 
     // Busy storage refresh swaps the label for a spinning icon and keeps the measured width.
     const storageButton = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 56, height: 26 }), offsetWidth: 56 };

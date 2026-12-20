@@ -171,6 +171,7 @@ test('catalog aggregation, filters and plugin detail', async () => {
   assert.equal(plugin.source.author, 'tester');
   assert.equal(plugin.source.url, httpBase + '/source/minimax-plugin-bazaar.json');
   assert.equal(plugin.darkIconUrl, httpBase + '/source/assets/demo-dark.png');
+  assert.deepEqual(plugin.inbox, { versions: [], entries: [] }, 'no inbox downloads yet');
 
   const noSource = await api('GET', '/api/plugin/deadbeef0000/demo-plugin');
   assert.equal(noSource.status, 404);

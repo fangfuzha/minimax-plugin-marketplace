@@ -43,7 +43,7 @@ export const FOREGROUND_MODES = [
 ];
 export const AUTO_SYNC_INTERVALS = [0, 15, 30, 60, 360, 1440];
 export const STORAGE_TARGET_KEYS = ['data', 'downloads', 'cache', 'inbox', 'tmp', 'trash', 'plugins'];
-export const CLEARABLE_STORAGE_TARGETS = ['cache', 'downloads', 'trash', 'tmp'];
+export const CLEARABLE_STORAGE_TARGETS = ['cache', 'downloads', 'trash', 'tmp', 'inbox'];
 
 export const state = { tab: 'market', q: '', category: '', source: '', drawer: null };
 export const data = {

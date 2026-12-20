@@ -105,7 +105,7 @@ https://codeload.github.com/<owner>/<repo>/zip/<encodeURIComponent(ref)>
 - 剥离单一顶层包装目录（如 `repo-HEAD/`，否则 `repo-archive-invalid`）；带子目录时下钻到该目录（不存在/非法 → `repo-subdir-invalid`）。
 - 目标目录必须是合法插件包根（含 `.minimax-plugin/plugin.json` 且通过 `validateExtractedPackage`；否则 `missing-manifest` / `invalid-manifest` / `manifest-name-mismatch` 等）。
 - `sha256` 可选：填写则校验归档字节，未填写则自动计算归档 SHA-256；安装标识的 `sha256` 在仓库链接时为归档 SHA-256，直链 ZIP 时为包 SHA-256。
-- inspect 与安装（inbox / direct / update）均支持仓库链接版本；直链 ZIP 或带 `sha256` 的仓库归档缓存为 `<sha256>.zip`，未提供 `sha256` 的仓库归档缓存为 `repo-<hash(url@version)>.zip` 并每次重新下载。
+- inspect 与安装（预览目录下载 inbox / direct / update）均支持仓库链接版本；直链 ZIP 或带 `sha256` 的仓库归档缓存为 `<sha256>.zip`，未提供 `sha256` 的仓库归档缓存为 `repo-<hash(url@version)>.zip` 并每次重新下载。
 - 索引解析阶段遇到非法仓库链接错误码 `invalid-repo-url` 会包装为 `source-parse-failed`。
 
 ## 仓库清单订阅源（.txt）
@@ -135,7 +135,7 @@ https://codeload.github.com/<owner>/<repo>/zip/<encodeURIComponent(ref)>
 
 ### 内置订阅源（builtin-repo-list）
 
-插件随包内置 `minimax-plugin-repo-list.txt`（仓库根唯一清单，发布 ZIP 写入插件根目录），启动时自动注入一个订阅源：`id: "builtin-repo-list"`、`kind: "list"`、`builtin: true`、`url`/`name` 均为 `minimax-plugin-repo-list.txt`，位于源列表首位。刷新时读取包内该文件，并尝试拉取官方仓库 `https://github.com/fangfuzha/minimax-plugin-marketplace` 根目录的同名清单（raw `main` → `HEAD` → `master`，404 继续下一分支、其它失败停止，沿用超时/64 KiB/加速源与 Token/取消策略）：本地条目（含非法行）在前，远程仅追加合法且未重复（规范化 `repoUrl` 小写去重）的条目；合并超过 500 条时降级为仅本地。远程失败、非法或超限完全静默，不写源错误、不影响本地与子仓库刷新；远程成功解析后原文原子写入 `<dataDir>/builtin-repo-list.remote.txt` 作为 last-known-good，之后远程失败时用「本地 + 缓存远程」合并（无缓存仅本地；合法空清单会把缓存更新为空）。官方仓库尚未创建时三个候选地址均 404，行为等同仅本地。空文件或仅注释/空行是合法空源（0 子项、`error: null`、更新 `lastFetchedAt`），仅含非法行（无任何合法链接）才报 `repo-list-empty`。可启用/停用/刷新，但不可删除：`DELETE /api/sources/builtin-repo-list` 返回 400 `builtin-source-readonly`。当前清单包含 `https://github.com/fangfuzha/minimax-code-plugins`，刷新后即聚合该仓库的子源。
+插件随包内置 `minimax-plugin-repo-list.txt`（仓库根唯一清单，发布 ZIP 写入插件根目录），启动时自动注入一个订阅源：`id: "builtin-repo-list"`、`kind: "list"`、`builtin: true`、`url`/`name` 均为 `minimax-plugin-repo-list.txt`，位于源列表首位。刷新时读取包内该文件，并尝试拉取官方仓库 `https://github.com/fangfuzha/minimax-plugin-marketplace` 根目录的同名清单（raw `main` → `HEAD` → `master`，404 继续下一分支、其它失败停止，沿用超时/64 KiB/加速源与 Token/取消策略）：本地条目（含非法行）在前，远程仅追加合法且未重复（规范化 `repoUrl` 小写去重）的条目；合并超过 500 条时降级为仅本地。远程失败、非法或超限完全静默，不写源错误、不影响本地与子仓库刷新；远程成功解析后原文原子写入 `<dataDir>/builtin-repo-list.remote.txt` 作为 last-known-good，之后远程失败时用「本地 + 缓存远程」合并（无缓存仅本地；合法空清单会把缓存更新为空）。官方仓库远程清单不可用（如三个候选地址均返回 404）时行为等同仅本地。空文件或仅注释/空行是合法空源（0 子项、`error: null`、更新 `lastFetchedAt`），仅含非法行（无任何合法链接）才报 `repo-list-empty`。可启用/停用/刷新，但不可删除：`DELETE /api/sources/builtin-repo-list` 返回 400 `builtin-source-readonly`。当前清单包含 `https://github.com/fangfuzha/minimax-code-plugins`，刷新后即聚合该仓库的子源。
 
 ## 源地址支持形式
 

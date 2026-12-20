@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { MarketplaceError } from './errors.mjs';
 import { buildMarker, readMarker, writeMarker } from './markers.mjs';
 import { readSettings } from './net.mjs';
@@ -105,8 +105,9 @@ export async function installPackage({
       marker,
     };
     if (selectedMode === 'inbox') {
+      result.inboxEntry = basename(targetDir);
       result.instructions =
-        '已解包到收件箱：' +
+        '已下载到预览目录：' +
         targetDir +
         '。可在 MiniMax Code 中使用该目录，或把它复制到 ' +
         pluginsDir +

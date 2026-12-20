@@ -1,0 +1,70 @@
+# 开发与发布
+
+仓库结构、开发测试、打包发布与本地存储说明。模块树与验收清单见 [engineering.md](engineering.md)。
+
+## 插件身份
+
+| 项 | 值 |
+| --- | --- |
+| pluginId / manifest name | `minimax-plugin-marketplace` |
+| 显示名 | 插件市场 |
+| 包路径 | `minimax-plugin-marketplace/`（`.minimax-plugin/` + `miniapp/` + `package.json` + 图标；不含 README 与订阅清单） |
+| surface 路径 | `/marketplace` |
+| 源索引文件名 | `minimax-plugin-bazaar.json`（新格式 `schema_version: "1"`） |
+| 仓库清单订阅源 | 任意 `.txt`（示例 `minimax-plugin-repo-list.txt`） |
+| 内置订阅源 | 仓库根 `minimax-plugin-repo-list.txt`（id `builtin-repo-list`）+ 官方仓库 `https://github.com/fangfuzha/minimax-plugin-marketplace` 同名清单远程合并（优先 `main` 分支顶层；远程不可用时仅本地） |
+| 作者 / 版本 | fangfuzha / 1.30.0 |
+
+## 仓库结构
+
+```text
+<仓库根>/
+├── README.md                        # 顶层简要介绍、使用与接入生态
+├── AGENTS.md                        # coding agent 操作规则与文档约束
+├── minimax-plugin-repo-list.txt     # 内置订阅源本地清单（打包时写入 ZIP 根）
+├── docs/                            # 文档（索引见 docs/README.md）
+├── examples/                        # 示例源索引与仓库清单
+├── tests/                           # server.test.mjs + helpers/fixtures/suites（不随插件发布）
+├── scripts/release.mjs              # 确定性 ZIP 打包
+├── .github/workflows/               # ci.yml 与 release.yml
+├── .gitignore                       # 放行策略：默认忽略全部，仅放行需要版本控制的内容
+└── minimax-plugin-marketplace/      # 插件运行包（发布产物；不含 README 与订阅清单）
+    ├── .minimax-plugin/plugin.json  # 插件清单（V1，版本 1.30.0，author fangfuzha，icon + darkIcon）
+    ├── package.json                 # 包元数据（版本 1.30.0，private，scripts.test）
+    ├── icon.png / icon-dark.png     # 256×256 亮/暗 RGBA 图标
+    └── miniapp/
+        ├── miniapp.json             # Mini App 清单（surface /marketplace）
+        ├── node/                    # server.mjs + lib/ 模块化后端
+        └── client/                  # index.html + css/ + js/ 原生 ESM 前端
+```
+
+## 开发与测试
+
+- 运行时要求 Node 18+；完整测试套件需 Node ≥22.5（`installed-scan` 使用 `node:sqlite`，`client-toast` 使用 `mock.timers`）。后端只用 Node 内置模块，前端为原生 ES Modules，无第三方依赖、无打包器。
+- 在仓库根运行 `node tests/server.test.mjs`；在插件包目录 `minimax-plugin-marketplace/` 运行 `npm test`（等价 `node ../tests/server.test.mjs`）。
+
+```bash
+node tests/server.test.mjs          # 92 项测试（33 个套件文件），必须全过
+for f in $(find minimax-plugin-marketplace/miniapp/node tests -name '*.mjs'); do node --check "$f"; done
+for f in $(find minimax-plugin-marketplace/miniapp/client/js -name '*.js'); do node --input-type=module --check < "$f"; done
+```
+
+## 打包与发布
+
+```bash
+node scripts/release.mjs pack                    # 生成 dist/minimax-plugin-marketplace-<version>.zip 与 .zip.sha256
+node scripts/release.mjs pack --check-tag v1.30.0  # 校验 tag 与清单版本一致
+```
+
+发布 ZIP 为扁平根目录：插件包内容 + 仓库根 `minimax-plugin-repo-list.txt`（不含 README）。`ci.yml` 在 push main / PR / 手动触发时跑测试、语法检查与打包冒烟；`release.yml` 在推送 tag `v<version>` 时校验 tag、跑测试、打包并用 `gh release create` 上传 `minimax-plugin-marketplace-<version>.zip` 与 `.zip.sha256`（插件自我更新即读取该 Release 资产，不提供源索引 `minimax-plugin-bazaar.json`）。
+
+## 安装标识与本地存储
+
+- 市场完成的安装/更新在插件包根写 `.minimax-plugin-marketplace.json`（`schemaVersion: 1`、`installedBy`、`name`、`version`、`installMode`、`installedAt`、`sha256`、`source`）。只有标识合法且 `name` 一致的包视为 managed，才允许更新/卸载；无标识或标识被篡改的插件永远视为外部安装。`pluginsDir` 默认从宿主 `dataDir` 的 `<数据根>/v2/plugin-data/...` 推导为 `<数据根>/plugins`（`MARKETPLACE_PLUGINS_DIR` 非空时优先覆盖）。
+- 前端 localStorage 键：`view.v1`、`lang.v1`、`cache.v1`、`foreground.v1`/`foreground-color.v1`、`appearance.v1`/`background.v1`、`accent.v1`。服务端设置存 `<dataDir>/settings.json`（Token 仅服务端保存、不回显），同步状态在 `sync-state.json`，日志在 `<dataDir>/logs.jsonl`。
+
+## 安全提示与已知范围
+
+- 本地服务只接受环回请求并校验 Origin/写请求头；抓取源、README 与下载时拒绝私网/环回目标（SSRF 防护）。详见 [api-and-security.md](api-and-security.md)。
+- 第三方插件等同于本机执行代码，不做人工审核、无签名；只添加信任的源，先「检查包」，优先下载到预览目录人工检查。
+- 仓库链接仅支持 `github.com` / `www.github.com` 的仓库根与 `/tree/<ref>[/<subdir>]`；仓库清单限 64 KiB / 500 行；不从 Git 仓库直接导入插件，不注册进官方市场。完整限制见 [usage.md](usage.md)。

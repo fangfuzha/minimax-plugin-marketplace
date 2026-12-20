@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { MarketplaceError } from './errors.mjs';
 
 export const STORAGE_TARGET_KEYS = Object.freeze(['data', 'downloads', 'cache', 'inbox', 'tmp', 'trash', 'plugins']);
-export const CLEARABLE_STORAGE_TARGETS = Object.freeze(['cache', 'downloads', 'trash', 'tmp']);
+export const CLEARABLE_STORAGE_TARGETS = Object.freeze(['cache', 'downloads', 'trash', 'tmp', 'inbox']);
 
 const MAX_MEASURE_ENTRIES = 20_000;
 const MAX_MEASURE_DEPTH = 32;

@@ -142,7 +142,7 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
       return jsonResponse(404, { ok: false, error: { code: 'not-found', message: 'not found' } });
     }
     globalThis.fetch = function (url, init) {
-      requests.push({ url, method: init && init.method ? init.method : 'GET' });
+      requests.push({ url, method: init && init.method ? init.method : 'GET', body: init && init.body ? JSON.parse(init.body) : undefined });
       const handler = nextHandler;
       nextHandler = null;
       return (handler || defaultHandler)(url, init);
@@ -463,6 +463,83 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     data.failures.detail = { network: true };
     drawerView.closeDrawer();
     assert.equal(data.failures.detail, undefined, 'closing the drawer clears the detail failure banner');
+
+    // Preview directory: downloaded versions are recognised, openable and updated after an install.
+    nextHandler = () => jsonResponse(200, {
+      ok: true,
+      plugin: {
+        name: 'demo', sourceId: 's1', versions: ['1.0.0', '2.0.0'], latestVersion: '2.0.0',
+        inbox: { versions: ['1.0.0'], entries: [{ version: '1.0.0', entry: 'demo-1.0.0' }] }
+      }
+    });
+    await drawerView.openDrawer('s1', 'demo');
+    assert.deepEqual(viewState.drawer.detail.inbox, { versions: ['1.0.0'], entries: [{ version: '1.0.0', entry: 'demo-1.0.0' }] }, 'detail model keeps the preview directory entries');
+    assert.deepEqual(models.normalizeDetail({ plugin: { name: 'plain' } }).inbox, { versions: [], entries: [] }, 'missing preview info falls back to empty lists');
+    assert.deepEqual(models.normalizeDetail({ plugin: { name: 'bad', inbox: { versions: [1, '2.0.0'], entries: [{ version: '2.0.0', entry: 'bad-2.0.0' }, { version: '', entry: 'skip' }] } } }).inbox, { versions: ['2.0.0'], entries: [{ version: '2.0.0', entry: 'bad-2.0.0' }] }, 'invalid preview entries are dropped and versions stay strings');
+    assert.equal(models.normalizeInstallResult({ ok: true, inboxEntry: 'demo-2.0.0' }, 'inbox').inboxEntry, 'demo-2.0.0', 'install result keeps the preview entry name');
+    assert.equal(models.normalizeInstallResult({ ok: true }, 'inbox').inboxEntry, '', 'missing preview entry name becomes an empty string');
+
+    drawerView.setDrawerTab('install');
+    let installHtml = globalThis.document.getElementById('drawer').innerHTML;
+    assert.ok(!installHtml.includes('data-action="open-inbox"'), 'no open button when the selected version was not downloaded');
+    assert.ok(installHtml.includes('>下载到预览目录</button>'), 'inbox button uses the download label');
+    drawerView.changeVersion('1.0.0');
+    installHtml = globalThis.document.getElementById('drawer').innerHTML;
+    assert.ok(installHtml.includes('已下载到预览目录（v1.0.0）'), 'downloaded version shows its badge');
+    assert.ok(installHtml.includes('data-action="open-inbox"') && installHtml.includes('data-entry="demo-1.0.0"') && installHtml.includes('data-focus-key="open-inbox-pane"'), 'downloaded version offers the open shortcut');
+    assert.ok(installHtml.includes('>重新下载到预览目录</button>'), 'downloaded version offers a redownload label');
+    drawerView.changeVersion('2.0.0');
+    installHtml = globalThis.document.getElementById('drawer').innerHTML;
+    assert.ok(!installHtml.includes('data-action="open-inbox"') && !installHtml.includes('已下载到预览目录'), 'switching to an undownloaded version resets the pane');
+
+    // Opening the preview directory posts the entry (or just the target) and reports failures.
+    drawerView.changeVersion('1.0.0');
+    nextHandler = () => jsonResponse(200, { ok: true, target: 'inbox' });
+    await drawerView.openInbox('demo-1.0.0', 'open-inbox-pane');
+    assert.deepEqual(requests[requests.length - 1].body, { target: 'inbox', entry: 'demo-1.0.0' }, 'opening a downloaded entry targets it');
+    nextHandler = () => jsonResponse(200, { ok: true, target: 'inbox' });
+    await drawerView.openInbox('', 'open-inbox-result');
+    assert.deepEqual(requests[requests.length - 1].body, { target: 'inbox' }, 'opening without an entry targets the preview root');
+    nextHandler = () => jsonResponse(200, { ok: false, reason: 'boom' });
+    await drawerView.openInbox('demo-1.0.0', 'open-inbox-pane');
+    assert.equal(ui.status.key, 'status.openInboxFailed');
+    assert.equal(ui.status.vars.error, 'boom', 'failure reason reaches the toast');
+    let releaseOpen;
+    nextHandler = () => new Promise((resolve) => { releaseOpen = resolve; });
+    const pendingOpen = drawerView.openInbox('demo-1.0.0', 'open-inbox-pane');
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+    assert.ok(/data-action="open-inbox"[^>]*disabled[^>]*aria-busy="true"/.test(globalThis.document.getElementById('drawer').innerHTML), 'open button is disabled while opening');
+    releaseOpen({ ok: true, status: 200, async text() { return JSON.stringify({ ok: true }); } });
+    await pendingOpen;
+
+    // Installing into the preview directory updates the pane immediately and uses download copy while busy.
+    drawerView.changeVersion('2.0.0');
+    let releaseInstall;
+    nextHandler = () => new Promise((resolve) => { releaseInstall = resolve; });
+    const pendingInstall = drawerView.runInstall('inbox');
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+    const busyInstallHtml = globalThis.document.getElementById('drawer').innerHTML;
+    assert.ok(busyInstallHtml.includes('下载中…') && !busyInstallHtml.includes('安装中…'), 'inbox busy copy says downloading');
+    releaseInstall({ ok: true, status: 200, async text() { return JSON.stringify({ ok: true, mode: 'inbox', name: 'demo', version: '2.0.0', path: 'C:/inbox/demo-2.0.0', inboxEntry: 'demo-2.0.0', instructions: 'saved to the preview directory' }); } });
+    await pendingInstall;
+    assert.equal(viewState.drawer.installResult.inboxEntry, 'demo-2.0.0');
+    assert.ok(viewState.drawer.detail.inbox.versions.includes('2.0.0'), 'successful download marks the version');
+    installHtml = globalThis.document.getElementById('drawer').innerHTML;
+    assert.ok(installHtml.includes('已下载到预览目录（v2.0.0）'), 'pane refreshes before reopening the drawer');
+    assert.equal((installHtml.match(/data-action="open-inbox"/g) || []).length, 2, 'pane and result both offer the open shortcut');
+    assert.ok(installHtml.includes('data-focus-key="open-inbox-result"') && installHtml.includes('data-entry="demo-2.0.0"'), 'result shortcut reuses the install entry');
+    assert.equal(ui.status.key, 'status.installInboxDone');
+
+    // Direct install keeps its own copy and never shows the preview shortcut.
+    viewState.drawer.detail.inbox = { versions: [], entries: [] };
+    viewState.drawer.installResult = null;
+    viewState.drawer.confirm = 'demo';
+    nextHandler = () => jsonResponse(200, { ok: true, mode: 'direct', name: 'demo', version: '2.0.0', path: 'C:/plugins/demo' });
+    await drawerView.runInstall('direct');
+    installHtml = globalThis.document.getElementById('drawer').innerHTML;
+    assert.equal((installHtml.match(/data-action="open-inbox"/g) || []).length, 0, 'direct install result has no preview shortcut');
+    assert.ok(installHtml.includes('已直接安装'), 'direct result keeps its own title');
+    drawerView.closeDrawer();
 
     // One in-flight row action locks every installed row so two operations cannot race.
     data.installed = [

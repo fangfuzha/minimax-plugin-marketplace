@@ -1,5 +1,5 @@
 import { ui, env, ACCENT_ORDER, ACCENTS, APPEARANCE_MODES, FOREGROUND_MODES, LANG_MODES } from '../state.js';
-import { $, esc, captureFocusKey } from '../dom.js';
+import { $, esc, captureFocusKey, focusKey, nextNavIndex, tabButtonHtml } from '../dom.js';
 import { ICONS } from '../icons.js';
 import { t, setLangMode } from '../i18n/index.js';
 import { setAccent, setAppearance, setBackgroundCustom, setForeground, setForegroundCustom, getEffectiveAccentHex, getEffectiveForegroundHex, getDefaultBackgroundHex, normalizeHexColor, isHexColor } from '../theme.js';
@@ -30,7 +30,15 @@ function settingsNavHtml(active) {
     var dot = section.id === 'sync'
       ? '<span class="nav-update-dot" id="settings-sync-update-dot" aria-hidden="true"' + (ui.marketUpdate.updateAvailable ? '' : ' hidden') + '></span>'
       : '';
-    return '<button type="button" class="settings-nav-item" role="tab" id="settings-tab-' + esc(section.id) + '" aria-controls="settings-pane-' + esc(section.id) + '" aria-selected="' + (selected ? 'true' : 'false') + '" tabindex="' + (selected ? '0' : '-1') + '" data-action="set-settings-section" data-settings-tab="' + esc(section.id) + '" data-focus-key="settings-section-' + esc(section.id) + '">' + esc(t(section.labelKey)) + dot + '</button>';
+    return tabButtonHtml({
+      className: 'settings-nav-item',
+      id: 'settings-tab-' + section.id,
+      ariaControls: 'settings-pane-' + section.id,
+      selected: selected,
+      attrs: 'data-action="set-settings-section" data-settings-tab="' + esc(section.id) + '"',
+      focusKey: 'settings-section-' + section.id,
+      innerHtml: esc(t(section.labelKey)) + dot
+    });
   }).join('');
   return '<nav class="settings-nav" id="settings-nav" role="tablist" aria-label="' + esc(t('settings.navLabel')) + '">' + items + '</nav>';
 }
@@ -39,6 +47,13 @@ function settingsPaneHtml(id, active, inner) {
   return '<div class="settings-pane" id="settings-pane-' + esc(id) + '" role="tabpanel" aria-labelledby="settings-tab-' + esc(id) + '" data-settings-pane="' + esc(id) + '"' + (hidden ? ' hidden' : '') + '>' + inner + '</div>';
 }
 
+function segmentedOptionHtml(spec) {
+  var s = spec || {};
+  return '<button type="button" class="segmented-option" role="radio" aria-checked="' + (s.checked ? 'true' : 'false') + '" tabindex="' + (s.checked ? '0' : '-1') + '" data-action="' + esc(s.action) + '" ' + s.dataAttr + '="' + esc(s.value) + '" data-focus-key="' + esc(s.focusPrefix + s.value) + '">' +
+    '<span>' + esc(t(s.labelKey)) + '</span>' +
+    '<span class="segmented-check" aria-hidden="true">' + ICONS.check + '</span>' +
+  '</button>';
+}
 function settingsHtml() {
   var customAccentActive = isHexColor(env.accentMode);
   var customAccentValue = getEffectiveAccentHex();
@@ -56,25 +71,13 @@ function settingsHtml() {
     '<span class="accent-check" aria-hidden="true">' + ICONS.check + '</span>' +
   '</button>';
   var foregroundOptions = FOREGROUND_MODES.map(function (mode) {
-    var checked = env.foregroundMode === mode.value;
-    return '<button type="button" class="segmented-option" role="radio" aria-checked="' + (checked ? 'true' : 'false') + '" tabindex="' + (checked ? '0' : '-1') + '" data-action="set-foreground" data-foreground-mode="' + esc(mode.value) + '" data-focus-key="settings-foreground-' + esc(mode.value) + '">' +
-      '<span>' + esc(t(mode.labelKey)) + '</span>' +
-      '<span class="segmented-check" aria-hidden="true">' + ICONS.check + '</span>' +
-    '</button>';
+    return segmentedOptionHtml({ checked: env.foregroundMode === mode.value, action: 'set-foreground', dataAttr: 'data-foreground-mode', value: mode.value, focusPrefix: 'settings-foreground-', labelKey: mode.labelKey });
   }).join('');
   var appearanceOptions = APPEARANCE_MODES.map(function (mode) {
-    var checked = env.appearanceMode === mode.value;
-    return '<button type="button" class="segmented-option" role="radio" aria-checked="' + (checked ? 'true' : 'false') + '" tabindex="' + (checked ? '0' : '-1') + '" data-action="set-appearance" data-appearance-mode="' + esc(mode.value) + '" data-focus-key="settings-appearance-' + esc(mode.value) + '">' +
-      '<span>' + esc(t(mode.labelKey)) + '</span>' +
-      '<span class="segmented-check" aria-hidden="true">' + ICONS.check + '</span>' +
-    '</button>';
+    return segmentedOptionHtml({ checked: env.appearanceMode === mode.value, action: 'set-appearance', dataAttr: 'data-appearance-mode', value: mode.value, focusPrefix: 'settings-appearance-', labelKey: mode.labelKey });
   }).join('');
   var langOptions = LANG_MODES.map(function (mode) {
-    var checked = env.langMode === mode.value;
-    return '<button type="button" class="segmented-option" role="radio" aria-checked="' + (checked ? 'true' : 'false') + '" tabindex="' + (checked ? '0' : '-1') + '" data-action="set-lang" data-lang-mode="' + esc(mode.value) + '" data-focus-key="settings-lang-' + esc(mode.value) + '">' +
-      '<span>' + esc(t(mode.labelKey)) + '</span>' +
-      '<span class="segmented-check" aria-hidden="true">' + ICONS.check + '</span>' +
-    '</button>';
+    return segmentedOptionHtml({ checked: env.langMode === mode.value, action: 'set-lang', dataAttr: 'data-lang-mode', value: mode.value, focusPrefix: 'settings-lang-', labelKey: mode.labelKey });
   }).join('');
   var active = normalizeSettingsSection(ui.settingsSection);
   var appearanceHtml =
@@ -109,6 +112,15 @@ function settingsHtml() {
       settingsPaneHtml('about', active, aboutSectionHtml()) +
     '</div>';
 }
+function syncRadioGroup(scope, group, dataAttr, activeValue) {
+  var radios = scope.querySelectorAll('[data-group="' + group + '"] [role="radio"]');
+  for (var i = 0; i < radios.length; i++) {
+    var radio = radios[i];
+    var checked = activeValue === radio.getAttribute(dataAttr);
+    radio.setAttribute('aria-checked', checked ? 'true' : 'false');
+    radio.setAttribute('tabindex', checked ? '0' : '-1');
+  }
+}
 function syncSettingsCustomControls(root) {
   var scope = root || document;
   var customAccentActive = isHexColor(env.accentMode);
@@ -127,20 +139,8 @@ function syncSettingsCustomControls(root) {
       if (swatch && swatch.style) swatch.style.background = accentValue;
     }
   }
-  var foregroundRadios = scope.querySelectorAll('[data-group="foreground"] [role="radio"]');
-  for (var k = 0; k < foregroundRadios.length; k++) {
-    var foregroundRadio = foregroundRadios[k];
-    var foregroundChecked = env.foregroundMode === foregroundRadio.getAttribute('data-foreground-mode');
-    foregroundRadio.setAttribute('aria-checked', foregroundChecked ? 'true' : 'false');
-    foregroundRadio.setAttribute('tabindex', foregroundChecked ? '0' : '-1');
-  }
-  var appearanceRadios = scope.querySelectorAll('[data-group="appearance"] [role="radio"]');
-  for (var j = 0; j < appearanceRadios.length; j++) {
-    var appearanceRadio = appearanceRadios[j];
-    var appearanceChecked = env.appearanceMode === appearanceRadio.getAttribute('data-appearance-mode');
-    appearanceRadio.setAttribute('aria-checked', appearanceChecked ? 'true' : 'false');
-    appearanceRadio.setAttribute('tabindex', appearanceChecked ? '0' : '-1');
-  }
+  syncRadioGroup(scope, 'foreground', 'data-foreground-mode', env.foregroundMode);
+  syncRadioGroup(scope, 'appearance', 'data-appearance-mode', env.appearanceMode);
 }
 function activateAccentOption(target, options) {
   if (!target) return;
@@ -203,15 +203,8 @@ function renderSettings() {
   panel.innerHTML = settingsHtml();
   renderUpdateIndicators();
   if (!key) return;
-  var nodes = typeof panel.querySelectorAll === 'function' ? panel.querySelectorAll('[data-focus-key]') : [];
-  for (var i = 0; i < nodes.length; i++) {
-    if (nodes[i].getAttribute('data-focus-key') === key) {
-      if (!nodes[i].disabled && typeof nodes[i].focus === 'function') nodes[i].focus();
-      // Busy controls are disabled during a rerender; keep the key so the next render restores focus.
-      else ui.focusSettings = key;
-      break;
-    }
-  }
+  // Busy controls are disabled during a rerender; keep the key so the next render restores focus.
+  if (focusKey(panel, key) === 'disabled') ui.focusSettings = key;
 }
 function setSettingsSection(section) {
   var next = normalizeSettingsSection(section);
@@ -254,11 +247,8 @@ function handleSettingsRadioKey(event) {
     if (options[i] === active) { idx = i; break; }
   }
   if (idx === -1) return false;
-  var next = idx;
-  if (key === 'ArrowRight' || key === 'ArrowDown') next = (idx + 1) % options.length;
-  else if (key === 'ArrowLeft' || key === 'ArrowUp') next = (idx - 1 + options.length) % options.length;
-  else if (key === 'Home') next = 0;
-  else next = options.length - 1;
+  var next = nextNavIndex(key, idx, options.length);
+  if (next === -1) return false;
   event.preventDefault();
   var target = options[next];
   if (groupName === 'accent') activateAccentOption(target, { openPicker: false });

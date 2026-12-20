@@ -30,6 +30,15 @@ function pickList(payload, keys) {
   return [];
 }
 
+function toErrorInfo(err) {
+  if (!err) return { code: '', message: '' };
+  if (typeof err === 'string') return { code: '', message: err };
+  return {
+    code: typeof err.code === 'string' ? err.code : '',
+    message: typeof err.message === 'string' ? err.message : String(err)
+  };
+}
+
 async function apiFetch(path, options) {
   var opts = options || {};
   var init = {
@@ -106,4 +115,4 @@ async function apiFetch(path, options) {
   return payload;
 }
 
-export { REQUEST_HEADER_VALUE, DEFAULT_TIMEOUT_MS, makeError, unwrap, pickList, apiFetch };
+export { REQUEST_HEADER_VALUE, DEFAULT_TIMEOUT_MS, makeError, unwrap, pickList, toErrorInfo, apiFetch };

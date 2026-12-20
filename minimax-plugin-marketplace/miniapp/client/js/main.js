@@ -1,17 +1,18 @@
 import { state, data, ui, env, hooks, loadView, loadCache, saveViewNow, saveViewSoon } from './state.js';
-import { $ } from './dom.js';
+import { $, trapFocus, nextNavIndex } from './dom.js';
 import { applyLanguage, effectiveLang, loadLangMode, setLangMode } from './i18n/index.js';
 import { loadAccent, loadAppearance, applyAppearance, loadBackground, loadForeground, loadForegroundColor, watchSystemTheme, setupHostUi } from './theme.js';
 import { setStatus, renderOfflineBanner, clearFailure } from './feedback.js';
 import { renderTabs, updateRefreshButton, switchTab, focusSourceInput, refreshCurrent, rerenderAll } from './shell.js';
-import { loadCatalog, clearFilters } from './views/market.js';
+import { loadCatalog, clearFilters, applyCategoryFilter, applySourceFilter } from './views/market.js';
 import { loadInstalled, renderInstalled, revealPlugin, updatePlugin, uninstallPlugin } from './views/installed.js';
 import { loadSources, renderSources, setSourcesSection, refreshSource, toggleSource, deleteSource, setAddError, handleAddSource, openSourceDetail, closeSourceDetail, retrySourceDetail, handleSourceDetailKey } from './views/sources.js';
-import { openDrawer, closeDrawer, updateDirectControls, runInspect, runInstall, setDrawerTab, toggleVersionMenu, closeVersionMenu, selectVersion, openDetailUrl, openInbox, retryReadme } from './views/drawer.js';
+import { openDrawer, closeDrawer, updateDirectControls, runInspect, runInstall, setDrawerTab, selectVersion, openDetailUrl, openInbox, retryReadme } from './views/drawer.js';
 import { enterSettings, renderSettings, setSettingsSection, activateAccentOption, activateForegroundOption, activateAppearanceOption, handleSettingsRadioKey } from './views/settings.js';
 import { enterLogs, renderLogs, refreshLogs, retryLogs, setLogsLevel, requestClearLogs, clearLogs } from './views/logs.js';
 import { confirmKind, renderConfirmDialog, cancelConfirm, acceptConfirm } from './dialogs.js';
 import { cancelColorPicker, confirmColorPicker, isColorPickerOpen, handleColorPickerKey } from './color-picker.js';
+import { togglePicker, closePicker, handlePickerKey, focusPickerTrigger } from './picker.js';
 import { commitSettingInput, rememberSettingDraft, setSyncInterval, toggleSettingBoolean, clearGithubToken, runSyncNow, runSelfUpdateCheck, runSelfUpdateApply, refreshMarketUpdateStatus, refreshSettings, refreshStorage, refreshAbout, clearStorageTarget, openStorageTarget, openRepo, openSelfUpdateUrl } from './views/settings/actions.js';
 
 hooks.rerenderAll = rerenderAll;
@@ -28,9 +29,9 @@ hooks.refreshAfterSync = function () {
 };
 
 document.addEventListener('click', function (event) {
-  if (state.drawer && state.drawer.versionMenuOpen) {
-    var inVersionPicker = event.target && event.target.closest ? event.target.closest('[data-version-picker]') : null;
-    if (!inVersionPicker) closeVersionMenu();
+  if (ui.openPicker) {
+    var pickerRoot = event.target && event.target.closest ? event.target.closest('[data-picker-root]') : null;
+    if (!pickerRoot || pickerRoot.getAttribute('data-picker-root') !== ui.openPicker) closePicker(false);
   }
   var target = event.target && event.target.closest ? event.target.closest('[data-action]') : null;
   if (!target) return;
@@ -39,6 +40,21 @@ document.addEventListener('click', function (event) {
   else if (action === 'open-detail') { openDrawer(target.getAttribute('data-source-id'), target.getAttribute('data-name'), null); }
   else if (action === 'retry-market') { loadCatalog(); }
   else if (action === 'clear-filters') { clearFilters(); }
+  else if (action === 'toggle-picker') { togglePicker(target.getAttribute('data-picker-id')); }
+  else if (action === 'pick-option') {
+    var pickedId = target.getAttribute('data-picker-id');
+    var pickedValue = target.getAttribute('data-value');
+    if (pickedValue === null) pickedValue = '';
+    closePicker(false);
+    if (pickedId === 'market-category') applyCategoryFilter(pickedValue);
+    else if (pickedId === 'market-source') applySourceFilter(pickedValue);
+    else if (pickedId === 'settings-sync-interval') {
+      ui.focusSettings = 'settings-interval';
+      setSyncInterval(pickedValue);
+      focusPickerTrigger('settings-sync-interval');
+    }
+    else if (pickedId === 'version-select') { selectVersion(pickedValue); }
+  }
   else if (action === 'go-sources') { switchTab('sources'); focusSourceInput(); }
   else if (action === 'refresh-current') { refreshCurrent(); }
   else if (action === 'inspect') { runInspect(); }
@@ -47,8 +63,6 @@ document.addEventListener('click', function (event) {
   else if (action === 'install-direct') { runInstall('direct'); }
   else if (action === 'retry-detail') { openDrawer(target.getAttribute('data-source-id'), target.getAttribute('data-name'), null); }
   else if (action === 'set-drawer-tab') { setDrawerTab(target.getAttribute('data-drawer-tab')); }
-  else if (action === 'toggle-version-menu') { toggleVersionMenu(); }
-  else if (action === 'select-version') { selectVersion(target.getAttribute('data-version')); }
   else if (action === 'open-detail-url') { openDetailUrl(target.getAttribute('data-url')); }
   else if (action === 'retry-readme') { retryReadme(); }
   else if (action === 'source-refresh') { refreshSource(target.getAttribute('data-id'), target); }
@@ -129,11 +143,8 @@ $('tablist').addEventListener('keydown', function (event) {
   var keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
   if (keys.indexOf(event.key) === -1) return;
   var order = ['market', 'installed', 'sources', 'logs', 'settings'];
-  var idx = order.indexOf(state.tab);
-  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') idx = (idx + 1) % order.length;
-  else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') idx = (idx - 1 + order.length) % order.length;
-  else if (event.key === 'Home') idx = 0;
-  else idx = order.length - 1;
+  var idx = nextNavIndex(event.key, order.indexOf(state.tab), order.length);
+  if (idx === -1) return;
   event.preventDefault();
   var next = order[idx];
   switchTab(next);
@@ -149,16 +160,6 @@ $('market-search').addEventListener('input', function (event) {
     ui.searchTimer = null;
     loadCatalog();
   }, 260);
-});
-$('market-category').addEventListener('change', function (event) {
-  state.category = event.target.value;
-  saveViewNow();
-  loadCatalog();
-});
-$('market-source').addEventListener('change', function (event) {
-  state.source = event.target.value;
-  saveViewNow();
-  loadCatalog();
 });
 
 $('add-source-form').addEventListener('submit', handleAddSource);
@@ -185,12 +186,8 @@ if (settingsPanelEl) {
     if (navTab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].indexOf(event.key) !== -1) {
       event.preventDefault();
       var order = ['appearance', 'network', 'sync', 'storage', 'about'];
-      var idx = order.indexOf(navTab.getAttribute('data-settings-tab'));
-      if (event.key === 'ArrowRight') idx = (idx + 1) % order.length;
-      else if (event.key === 'ArrowLeft') idx = (idx - 1 + order.length) % order.length;
-      else if (event.key === 'Home') idx = 0;
-      else idx = order.length - 1;
-      setSettingsSection(order[idx]);
+      var idx = nextNavIndex(event.key, order.indexOf(navTab.getAttribute('data-settings-tab')), order.length);
+      if (idx !== -1) setSettingsSection(order[idx]);
       return;
     }
     if (event.key !== 'Enter') return;
@@ -212,11 +209,6 @@ if (settingsPanelEl) {
     var kind = input.getAttribute('data-setting-input');
     if (kind && kind !== 'githubToken') rememberSettingDraft(kind, input.value);
   });
-  settingsPanelEl.addEventListener('change', function (event) {
-    var select = event.target && event.target.closest ? event.target.closest('[data-setting-select]') : null;
-    if (!select) return;
-    if (select.getAttribute('data-setting-select') === 'syncInterval') setSyncInterval(select.value);
-  });
 }
 
 var sourcesPanelEl = $('panel-sources');
@@ -226,12 +218,8 @@ if (sourcesPanelEl) {
     if (!navTab || ['ArrowLeft', 'ArrowRight', 'Home', 'End'].indexOf(event.key) === -1) return;
     event.preventDefault();
     var order = ['subscriptions', 'repositories'];
-    var idx = order.indexOf(navTab.getAttribute('data-sources-tab'));
-    if (event.key === 'ArrowRight') idx = (idx + 1) % order.length;
-    else if (event.key === 'ArrowLeft') idx = (idx - 1 + order.length) % order.length;
-    else if (event.key === 'Home') idx = 0;
-    else idx = order.length - 1;
-    setSourcesSection(order[idx]);
+    var idx = nextNavIndex(event.key, order.indexOf(navTab.getAttribute('data-sources-tab')), order.length);
+    if (idx !== -1) setSourcesSection(order[idx]);
   });
 }
 
@@ -248,32 +236,6 @@ $('drawer').addEventListener('keydown', function (event) {
   var d = state.drawer;
   if (!d) return;
   var target = event.target;
-  if (d.versionMenuOpen) {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeVersionMenu();
-      return;
-    }
-    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].indexOf(event.key) !== -1) {
-      var options = Array.prototype.slice.call($('drawer').querySelectorAll('[data-action="select-version"]'));
-      if (!options.length) return;
-      event.preventDefault();
-      var oi = options.indexOf(target);
-      if (oi === -1) oi = 0;
-      if (event.key === 'ArrowDown') oi = (oi + 1) % options.length;
-      else if (event.key === 'ArrowUp') oi = (oi - 1 + options.length) % options.length;
-      else if (event.key === 'Home') oi = 0;
-      else oi = options.length - 1;
-      options[oi].focus();
-      return;
-    }
-  }
-  if (target && target.id === 'version-select' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-    event.preventDefault();
-    toggleVersionMenu();
-    return;
-  }
   var tabBtn = target && target.closest ? target.closest('[data-drawer-tab]') : null;
   if (tabBtn && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].indexOf(event.key) !== -1) {
     event.preventDefault();
@@ -282,11 +244,8 @@ $('drawer').addEventListener('keydown', function (event) {
     if (!order.length) return;
     var ti = order.indexOf(tabBtn.getAttribute('data-drawer-tab'));
     if (ti === -1) ti = 0;
-    if (event.key === 'ArrowRight') ti = (ti + 1) % order.length;
-    else if (event.key === 'ArrowLeft') ti = (ti - 1 + order.length) % order.length;
-    else if (event.key === 'Home') ti = 0;
-    else ti = order.length - 1;
-    setDrawerTab(order[ti]);
+    ti = nextNavIndex(event.key, ti, order.length);
+    if (ti !== -1) setDrawerTab(order[ti]);
   }
 });
 
@@ -302,28 +261,10 @@ document.addEventListener('keydown', function (event) {
       return;
     }
     if (event.key !== 'Tab') return;
-    var dialog = $('confirm-dialog');
-    var dlgCandidates = dialog.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
-    var dlgFocusables = [];
-    for (var di = 0; di < dlgCandidates.length; di++) {
-      if (dlgCandidates[di].getClientRects().length > 0) dlgFocusables.push(dlgCandidates[di]);
-    }
-    if (!dlgFocusables.length) {
-      event.preventDefault();
-      dialog.focus();
-      return;
-    }
-    var dFirst = dlgFocusables[0];
-    var dLast = dlgFocusables[dlgFocusables.length - 1];
-    var dActive = document.activeElement;
-    if (event.shiftKey) {
-      if (dActive === dFirst || !dialog.contains(dActive)) { event.preventDefault(); dLast.focus(); }
-    } else if (dActive === dLast || !dialog.contains(dActive)) {
-      event.preventDefault();
-      dFirst.focus();
-    }
+    trapFocus(event, $('confirm-dialog'));
     return;
   }
+  if (handlePickerKey(event)) return;
   if (handleSourceDetailKey(event)) return;
   if (state.tab === 'settings' && handleSettingsRadioKey(event)) return;
   if (!state.drawer) return;
@@ -333,26 +274,7 @@ document.addEventListener('keydown', function (event) {
     return;
   }
   if (event.key !== 'Tab') return;
-  var drawer = $('drawer');
-  var candidates = drawer.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
-  var focusables = [];
-  for (var i = 0; i < candidates.length; i++) {
-    if (candidates[i].getClientRects().length > 0) focusables.push(candidates[i]);
-  }
-  if (!focusables.length) {
-    event.preventDefault();
-    drawer.focus();
-    return;
-  }
-  var first = focusables[0];
-  var last = focusables[focusables.length - 1];
-  var active = document.activeElement;
-  if (event.shiftKey) {
-    if (active === first || !drawer.contains(active)) { event.preventDefault(); last.focus(); }
-  } else if (active === last || !drawer.contains(active)) {
-    event.preventDefault();
-    first.focus();
-  }
+  trapFocus(event, $('drawer'));
 });
 
 document.addEventListener('error', function (event) {

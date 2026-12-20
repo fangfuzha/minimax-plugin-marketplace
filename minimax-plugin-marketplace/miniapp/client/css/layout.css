@@ -110,8 +110,9 @@
   .nav-item-settings { margin-top: 0; }
   .toolbar { padding: 8px 12px; gap: 8px; }
   .market-controls .search-field { flex: 1 1 100%; min-width: 0; }
-  .market-controls .select-wrap { flex: 1 1 calc(50% - 8px); min-width: 0; }
-  .market-controls select { width: 100%; min-width: 0; max-width: none; }
+  .market-controls .picker { flex: 1 1 calc(50% - 8px); min-width: 0; }
+  .market-controls .picker-trigger { width: 100%; min-width: 0; max-width: none; }
+  .market-controls .picker-menu { width: 100%; max-width: none; }
   .toast-layer { top: 10px; right: 12px; max-width: calc(100vw - 24px); }
   .content { padding: 12px 12px 28px; }
   .card-grid, .source-group-list, .skeleton-grid { grid-template-columns: 1fr; }

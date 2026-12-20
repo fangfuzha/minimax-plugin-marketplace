@@ -149,7 +149,7 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
           ok: true,
           name: 'minimax-plugin-marketplace',
           displayName: '插件市场',
-          version: '1.1.0',
+          version: '1.2.0',
           description: '第三方插件市场：添加多个市场源，浏览、校验并安装插件包。',
           repoUrl,
         });
@@ -189,10 +189,17 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
     await actions.loadSettingsBundle();
     assert.equal(ui.settingsData.githubTokenConfigured, false);
     assert.equal(ui.settingsStorage.dirs.length, 7);
-    assert.equal(ui.settingsAbout.version, '1.1.0');
+    assert.equal(ui.settingsAbout.version, '1.2.0');
     assert.ok(renders > 0, 'settings rerendered during load');
     assert.ok(network.networkSectionHtml().includes('data-settings-section="network"') && network.networkSectionHtml().includes('GitHub Token'));
-    assert.ok(sync.syncSectionHtml().includes('data-settings-section="sync"') && sync.syncSectionHtml().includes('data-setting-select="syncInterval"'));
+    const syncPickerHtml = sync.syncSectionHtml();
+    assert.ok(syncPickerHtml.includes('data-settings-section="sync"'));
+    assert.ok(syncPickerHtml.includes('data-setting-picker="syncInterval"') && syncPickerHtml.includes('id="settings-sync-interval"') && syncPickerHtml.includes('id="settings-sync-interval-menu"') && syncPickerHtml.includes('data-action="toggle-picker"') && syncPickerHtml.includes('data-picker-id="settings-sync-interval"') && syncPickerHtml.includes('aria-haspopup="listbox"'));
+    assert.ok(syncPickerHtml.includes('data-value="30"') && syncPickerHtml.includes('role="option"') && syncPickerHtml.includes('aria-selected="true"') && !syncPickerHtml.includes('<select'));
+    ui.openPicker = 'settings-sync-interval';
+    assert.ok(sync.syncSectionHtml().includes('aria-expanded="true"'), 'open interval picker renders expanded');
+    ui.openPicker = null;
+    assert.ok(sync.syncSectionHtml().includes('aria-expanded="false"'), 'closed interval picker renders collapsed');
     assert.ok(storage.storageSectionHtml().includes('data-settings-section="storage"') && storage.storageSectionHtml().includes('data-setting="autoCleanDownloads"'));
     assert.ok(about.aboutSectionHtml().includes('data-settings-section="about"') && about.aboutSectionHtml().includes(repoUrl));
 

@@ -11,6 +11,7 @@ import { renderSettings, enterSettings } from './views/settings.js';
 import { renderLogs, enterLogs } from './views/logs.js';
 import { renderConfirmDialog } from './dialogs.js';
 import { renderUpdateIndicators } from './update-indicator.js';
+import { closePicker, positionPickerMenu } from './picker.js';
 
 function updateViewTitle() {
   var title = $('view-title');
@@ -71,6 +72,7 @@ function updateRefreshButton() {
 }
 function switchTab(tab) {
   if (!TABS[tab]) return;
+  closePicker(false);
   var fromSettings = state.tab === 'settings';
   state.tab = tab;
   renderTabs();
@@ -151,6 +153,7 @@ function rerenderAll() {
   renderSettings();
   renderUpdateIndicators();
   renderLogs();
+  if (ui.openPicker) positionPickerMenu(ui.openPicker);
 }
 
 export { updateViewTitle, renderTabs, updateRefreshButton, switchTab, focusSourceInput, refreshCurrent, rerenderAll };

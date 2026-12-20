@@ -1,27 +1,28 @@
 import { state, data, ui, firstText, formatBytes, formatDateTime, saveViewNow, rememberDetail } from '../state.js';
-import { $, esc, iconHtml, loadingHtml, stateIcon, captureFocusKey } from '../dom.js';
+import { $, esc, iconHtml, loadingHtml, stateBoxHtml, captureFocusKey, focusKey, syncAppInert, tabButtonHtml } from '../dom.js';
 import { ICONS } from '../icons.js';
 import { t, errorText, errVar, mappedError } from '../i18n/index.js';
 import { apiFetch, unwrap, makeError } from '../api.js';
 import { normalizeDetail, normalizeInstallResult, installedByName } from '../models.js';
 import { clearFailure, reportFailure, setStatus } from '../feedback.js';
-import { confirmKind } from '../dialogs.js';
 import { loadInstalled } from './installed.js';
 import { loadCatalog } from './market.js';
 import { renderMarkdown } from '../markdown.js';
+import { pickerHtml, closePicker } from '../picker.js';
 
 function makeDrawer(sourceId, name, version) {
   return {
     sourceId: sourceId, name: name, version: version || null,
     loading: true, error: null, detail: null, cachedNotice: false,
     inspect: null, inspectError: null, installResult: null, installError: null,
-    busy: null, confirm: '', tab: 'overview', versionMenuOpen: false, inboxOpenBusy: false,
+    busy: null, confirm: '', tab: 'overview', inboxOpenBusy: false,
     readme: { status: 'idle', url: '', content: '', error: null }
   };
 }
 var drawerRequestSeq = 0;
 async function openDrawer(sourceId, name, requestedVersion) {
   if (!sourceId || !name) return;
+  closeVersionPicker();
   if (!state.drawer) ui.lastFocus = document.activeElement;
   var requestToken = ++drawerRequestSeq;
   state.drawer = makeDrawer(sourceId, name, requestedVersion);
@@ -80,6 +81,7 @@ function applyDetail(detail) {
 }
 function closeDrawer() {
   if (!state.drawer) return;
+  closeVersionPicker();
   state.drawer = null;
   clearFailure('detail');
   renderDrawer();
@@ -244,7 +246,6 @@ var DRAWER_TAB_LABELS = {
   package: 'detail.tabPackage',
   install: 'detail.tabInstall'
 };
-var CHEVRON_DOWN = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
 var CHECK_MARK = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
 
 function normalizeDrawerTab(tab, hasReadme) {
@@ -257,8 +258,15 @@ function drawerNavHtml(d) {
   var active = normalizeDrawerTab(d.tab, hasReadme);
   return '<nav class="drawer-nav" role="tablist" aria-label="' + esc(t('detail.navLabel')) + '">' +
     DRAWER_TABS.filter(function (id) { return id !== 'readme' || hasReadme; }).map(function (id) {
-      var selected = id === active;
-      return '<button type="button" class="drawer-nav-item" role="tab" id="drawer-tab-' + id + '" data-action="set-drawer-tab" data-drawer-tab="' + id + '" data-focus-key="drawer-tab-' + id + '" aria-controls="drawer-pane-' + id + '" aria-selected="' + (selected ? 'true' : 'false') + '" tabindex="' + (selected ? '0' : '-1') + '">' + esc(t(DRAWER_TAB_LABELS[id])) + '</button>';
+      return tabButtonHtml({
+        className: 'drawer-nav-item',
+        id: 'drawer-tab-' + id,
+        ariaControls: 'drawer-pane-' + id,
+        selected: id === active,
+        attrs: 'data-action="set-drawer-tab" data-drawer-tab="' + id + '"',
+        focusKey: 'drawer-tab-' + id,
+        innerHtml: esc(t(DRAWER_TAB_LABELS[id]))
+      });
     }).join('') + '</nav>';
 }
 function paneHtml(id, active, inner) {
@@ -289,23 +297,34 @@ function versionPills(version, latest, installedVersion) {
 }
 function versionPickerHtml(d, detail, versions, entry, installedVersion) {
   var latest = entry.latestVersion || versions[0];
-  var trigger = '<button type="button" id="version-select" class="version-trigger" data-action="toggle-version-menu" data-focus-key="version-select" aria-haspopup="listbox" aria-expanded="' + (d.versionMenuOpen ? 'true' : 'false') + '" aria-controls="version-menu" aria-label="' + esc(t('detail.selectVersion')) + '"' + (d.busy ? ' disabled' : '') + '>' +
-    '<span class="version-trigger-main"><span class="version-trigger-value mono">' + (d.version ? 'v' + esc(d.version) : esc(t('detail.noVersions'))) + '</span>' + versionPills(d.version, latest, installedVersion) + '</span>' +
-    '<span class="version-chevron" aria-hidden="true">' + CHEVRON_DOWN + '</span></button>';
-  var menu = '<div id="version-menu" class="version-menu" role="listbox" aria-label="' + esc(t('detail.selectVersion')) + '"' + (d.versionMenuOpen ? '' : ' hidden') + '>' +
-    versions.map(function (v) {
-      var rel = detail.releases && detail.releases[v] && typeof detail.releases[v] === 'object' ? detail.releases[v] : {};
-      var pkg = rel.package && typeof rel.package === 'object' ? rel.package : {};
-      var metaBits = [];
-      if (rel.updatedAt) metaBits.push(formatDateTime(rel.updatedAt));
-      if (typeof pkg.size === 'number') metaBits.push(formatBytes(pkg.size));
-      var selected = v === d.version;
-      return '<button type="button" class="version-option' + (selected ? ' is-selected' : '') + '" role="option" aria-selected="' + (selected ? 'true' : 'false') + '" data-action="select-version" data-version="' + esc(v) + '" data-focus-key="version-option-' + esc(v) + '">' +
-        '<span class="version-option-main"><span class="version-option-version mono">v' + esc(v) + '</span>' + versionPills(v, latest, installedVersion) + '</span>' +
-        (metaBits.length ? '<span class="version-option-meta muted small">' + esc(metaBits.join(' · ')) + '</span>' : '') +
-        '<span class="version-option-check" aria-hidden="true">' + (selected ? CHECK_MARK : '') + '</span></button>';
-    }).join('') + '</div>';
-  return '<div class="version-picker" data-version-picker>' + trigger + menu + '</div>';
+  var triggerInnerHtml = '<span class="version-trigger-main"><span class="version-trigger-value mono">' +
+    (d.version ? 'v' + esc(d.version) : esc(t('detail.noVersions'))) + '</span>' + versionPills(d.version, latest, installedVersion) + '</span>' +
+    '<span class="picker-chevron" aria-hidden="true">' + ICONS.chevron + '</span>';
+  var menuInnerHtml = versions.map(function (v) {
+    var rel = detail.releases && detail.releases[v] && typeof detail.releases[v] === 'object' ? detail.releases[v] : {};
+    var pkg = rel.package && typeof rel.package === 'object' ? rel.package : {};
+    var metaBits = [];
+    if (rel.updatedAt) metaBits.push(formatDateTime(rel.updatedAt));
+    if (typeof pkg.size === 'number') metaBits.push(formatBytes(pkg.size));
+    var selected = v === d.version;
+    return '<button type="button" class="picker-option version-option' + (selected ? ' is-selected' : '') + '" role="option" aria-selected="' + (selected ? 'true' : 'false') + '" tabindex="-1" data-action="pick-option" data-picker-id="version-select" data-value="' + esc(v) + '" data-focus-key="version-option-' + esc(v) + '">' +
+      '<span class="version-option-main"><span class="version-option-version mono">v' + esc(v) + '</span>' + versionPills(v, latest, installedVersion) + '</span>' +
+      (metaBits.length ? '<span class="version-option-meta muted small">' + esc(metaBits.join(' · ')) + '</span>' : '') +
+      '<span class="picker-option-check version-option-check" aria-hidden="true">' + (selected ? CHECK_MARK : '') + '</span></button>';
+  }).join('');
+  return pickerHtml({
+    id: 'version-select',
+    menuId: 'version-menu',
+    options: versions.map(function (v) { return { value: v, label: 'v' + v }; }),
+    value: d.version,
+    open: ui.openPicker === 'version-select',
+    ariaLabel: t('detail.selectVersion'),
+    focusKey: 'version-select',
+    disabled: !!d.busy,
+    rootClass: 'version-picker',
+    triggerInnerHtml: triggerInnerHtml,
+    menuInnerHtml: menuInnerHtml
+  });
 }
 function overviewPaneHtml(d, detail) {
   var src = detail.source || {};
@@ -465,9 +484,15 @@ function drawerHtml(d) {
   if (d.loading && !detail) {
     body = '<div class="drawer-body">' + loadingHtml(t('detail.loading')) + '</div>';
   } else if (!detail) {
-    body = '<div class="drawer-body"><div class="state-box state-error">' + stateIcon('error') + '<h3>' + esc(t('detail.loadFailedTitle')) + '</h3><p>' + esc(errorText(d.error) || t('common.unknownError')) + '</p><div class="state-actions">' +
-      '<button type="button" class="btn btn-secondary" data-action="retry-detail" data-source-id="' + esc(d.sourceId) + '" data-name="' + esc(d.name) + '" data-focus-key="retry-detail">' + esc(t('common.retry')) + '</button>' +
-      '<button type="button" class="btn btn-secondary" data-action="close-drawer">' + esc(t('common.close')) + '</button></div></div></div>';
+    body = '<div class="drawer-body">' + stateBoxHtml({
+      error: true,
+      icon: 'error',
+      title: t('detail.loadFailedTitle'),
+      body: errorText(d.error) || t('common.unknownError'),
+      actionsHtml: '<div class="state-actions">' +
+        '<button type="button" class="btn btn-secondary" data-action="retry-detail" data-source-id="' + esc(d.sourceId) + '" data-name="' + esc(d.name) + '" data-focus-key="retry-detail">' + esc(t('common.retry')) + '</button>' +
+        '<button type="button" class="btn btn-secondary" data-action="close-drawer">' + esc(t('common.close')) + '</button></div>'
+    }) + '</div>';
   } else {
     body = '<div class="drawer-body">' + drawerContentHtml(d, detail) + '</div>';
   }
@@ -476,31 +501,25 @@ function drawerHtml(d) {
 function renderDrawer() {
   var layer = $('drawer-layer');
   var drawer = $('drawer');
-  var app = $('app');
   var d = state.drawer;
   if (!d) {
     layer.hidden = true;
     drawer.innerHTML = '';
-    app.inert = !!(confirmKind() || ui.sourceDetail);
+    syncAppInert();
     document.body.classList.remove('drawer-open');
     ui.focusDrawer = null;
     return;
   }
   layer.hidden = false;
-  app.inert = true;
+  syncAppInert();
   document.body.classList.add('drawer-open');
   var key = ui.focusDrawer || captureFocusKey();
   ui.focusDrawer = null;
   drawer.innerHTML = drawerHtml(d);
   if (key) {
-    var nodes = drawer.querySelectorAll('[data-focus-key]');
-    for (var i = 0; i < nodes.length; i++) {
-      if (nodes[i].getAttribute('data-focus-key') === key) {
-        if (!nodes[i].disabled) { nodes[i].focus(); return; }
-        drawer.focus();
-        return;
-      }
-    }
+    var status = focusKey(drawer, key);
+    if (status === 'focused') return;
+    if (status === 'disabled') { drawer.focus(); return; }
   }
   var closeBtn = drawer.querySelector('[data-action="close-drawer"]');
   if (closeBtn) closeBtn.focus();
@@ -509,30 +528,19 @@ function setDrawerTab(tab) {
   var d = state.drawer;
   if (!d) return;
   d.tab = normalizeDrawerTab(tab, !!(d.detail && d.detail.readmeUrl));
-  d.versionMenuOpen = false;
+  closeVersionPicker();
   ui.focusDrawer = 'drawer-tab-' + d.tab;
   renderDrawer();
   if (d.tab === 'readme') loadReadme(d);
 }
-function toggleVersionMenu() {
-  var d = state.drawer;
-  if (!d || d.busy || !d.detail) return;
-  d.versionMenuOpen = !d.versionMenuOpen;
-  ui.focusDrawer = d.versionMenuOpen ? 'version-option-' + d.version : 'version-select';
-  renderDrawer();
-}
-function closeVersionMenu() {
-  var d = state.drawer;
-  if (!d || !d.versionMenuOpen) return false;
-  d.versionMenuOpen = false;
-  ui.focusDrawer = 'version-select';
-  renderDrawer();
-  return true;
+// The version dropdown is a shared picker: closing it only touches ui.openPicker.
+function closeVersionPicker() {
+  if (ui.openPicker === 'version-select') closePicker(false);
 }
 function selectVersion(version) {
   var d = state.drawer;
   if (!d || d.busy || !d.detail) return;
-  d.versionMenuOpen = false;
+  closeVersionPicker();
   if (!version || version === d.version) { ui.focusDrawer = 'version-select'; renderDrawer(); return; }
   changeVersion(version);
 }
@@ -595,7 +603,7 @@ function changeVersion(version) {
   if (!d || !d.detail || d.busy) return;
   if (!version || d.version === version) return;
   d.version = version;
-  d.versionMenuOpen = false;
+  closeVersionPicker();
   d.inspect = null;
   d.inspectError = null;
   d.installResult = null;
@@ -610,7 +618,7 @@ async function runInspect() {
   if (!d || d.busy || !d.version || !d.detail) return;
   d.busy = 'inspect';
   d.tab = 'package';
-  d.versionMenuOpen = false;
+  closeVersionPicker();
   d.inspectError = null;
   ui.focusDrawer = 'inspect-btn';
   renderDrawer();
@@ -650,7 +658,7 @@ async function runInstall(mode) {
   if (mode === 'direct' && d.confirm !== d.name) return;
   d.busy = mode;
   d.tab = 'install';
-  d.versionMenuOpen = false;
+  closeVersionPicker();
   d.installError = null;
   d.installResult = null;
   ui.focusDrawer = mode === 'inbox' ? 'install-inbox' : 'install-direct';
@@ -686,4 +694,4 @@ async function runInstall(mode) {
   }
 }
 
-export { openDrawer, closeDrawer, renderDrawer, changeVersion, updateDirectControls, runInspect, runInstall, setDrawerTab, toggleVersionMenu, closeVersionMenu, selectVersion, openDetailUrl, openInbox, loadReadme, retryReadme };
+export { openDrawer, closeDrawer, renderDrawer, changeVersion, updateDirectControls, runInspect, runInstall, setDrawerTab, selectVersion, openDetailUrl, openInbox, loadReadme, retryReadme };

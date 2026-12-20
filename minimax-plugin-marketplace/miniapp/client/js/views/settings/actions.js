@@ -1,6 +1,6 @@
 // Settings data loading and server actions (settings, sync, self-update, storage, about).
 import { ui, hooks, lockRefreshWidth, clearRefreshWidth } from '../../state.js';
-import { apiFetch } from '../../api.js';
+import { apiFetch, toErrorInfo } from '../../api.js';
 import { errorText } from '../../i18n/index.js';
 import { renderUpdateIndicators } from '../../update-indicator.js';
 
@@ -9,14 +9,6 @@ var saveChain = Promise.resolve();
 
 function rerender() {
   if (typeof hooks.renderSettings === 'function') hooks.renderSettings();
-}
-function toErrorInfo(err) {
-  if (!err) return { code: '', message: '' };
-  if (typeof err === 'string') return { code: '', message: err };
-  return {
-    code: typeof err.code === 'string' ? err.code : '',
-    message: typeof err.message === 'string' ? err.message : String(err)
-  };
 }
 function reasonFrom(err) {
   var details = err && err.details && typeof err.details === 'object' ? err.details : null;

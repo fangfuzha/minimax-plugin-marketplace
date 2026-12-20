@@ -2,6 +2,8 @@
 import { ui, AUTO_SYNC_INTERVALS, formatDateTime } from '../../state.js';
 import { esc } from '../../dom.js';
 import { t, errorText } from '../../i18n/index.js';
+import { pickerHtml } from '../../picker.js';
+import { errorHtml, noticeHtml, switchHtml, statusHtml, placeholderHtml, placeholderErrorHtml } from './bits.js';
 
 var INTERVAL_KEYS = {
   0: 'settings.sync.intervalOff',
@@ -12,21 +14,6 @@ var INTERVAL_KEYS = {
   1440: 'settings.sync.interval1440'
 };
 
-function errorHtml(field) {
-  var err = ui.settingsErrors[field];
-  if (!err) return '';
-  return '<p class="settings-error" role="alert">' + esc(errorText(err)) + '</p>';
-}
-function noticeHtml(key) {
-  var notice = ui.settingsNotices[key];
-  if (!notice) return '';
-  return '<p class="settings-notice" role="status">' + esc(t(notice)) + '</p>';
-}
-function switchHtml(setting, checked, labelId, disabled) {
-  return '<button type="button" class="switch' + (checked ? ' switch-on' : '') + '" role="switch" aria-checked="' + (checked ? 'true' : 'false') + '" aria-labelledby="' + esc(labelId) + '" data-action="toggle-setting" data-setting="' + esc(setting) + '" data-focus-key="settings-' + esc(setting) + '"' + (disabled ? ' disabled' : '') + '>' +
-    '<span class="switch-thumb" aria-hidden="true"></span>' +
-  '</button>';
-}
 function syncStatusText() {
   var sync = ui.settingsSync || {};
   if (ui.syncBusy || sync.running === true) return t('settings.sync.running');
@@ -54,7 +41,7 @@ function syncReportHtml() {
   } else {
     text = t('settings.sync.report', { sources: report.sourcesRefreshed, plugins: report.updatedPlugins });
   }
-  return '<p class="settings-status' + (report.errors > 0 ? ' settings-status-warning' : ' settings-status-success') + '" role="status">' + esc(text) + '</p>';
+  return statusHtml(text, report.errors > 0 ? 'warning' : 'success');
 }
 function mergedCheck() {
   var market = ui.marketUpdate || {};
@@ -88,10 +75,10 @@ function selfUpdateHtml() {
   if (check) {
     var current = check.currentVersion || '';
     if (check.error) {
-      html += '<p class="settings-status settings-status-error" role="status">' + esc(t('settings.sync.checkError', { error: errorText(check.error) })) + '</p>';
+      html += statusHtml(t('settings.sync.checkError', { error: errorText(check.error) }), 'error');
       if (current) html += '<p class="settings-meta">' + esc(t('settings.sync.currentVersion', { version: current })) + '</p>';
       if (check.updateAvailable && check.latestVersion) {
-        html += '<p class="settings-status settings-status-warning" role="status">' + esc(t('settings.sync.updateAvailable', { latest: check.latestVersion, current: current })) + '</p>';
+        html += statusHtml(t('settings.sync.updateAvailable', { latest: check.latestVersion, current: current }), 'warning');
       }
     } else {
       html += '<div class="settings-meta-group">';
@@ -99,20 +86,20 @@ function selfUpdateHtml() {
       if (check.latestVersion) html += '<span class="settings-meta">' + esc(t('settings.sync.latestVersion', { version: check.latestVersion })) + '</span>';
       html += '</div>';
       if (check.updateAvailable) {
-        html += '<p class="settings-status settings-status-warning" role="status">' + esc(t('settings.sync.updateAvailable', { latest: check.latestVersion || '', current: current })) + '</p>';
+        html += statusHtml(t('settings.sync.updateAvailable', { latest: check.latestVersion || '', current: current }), 'warning');
       } else {
-        html += '<p class="settings-status settings-status-success" role="status">' + esc(t('settings.sync.upToDate', { version: current || check.latestVersion || '' })) + '</p>';
+        html += statusHtml(t('settings.sync.upToDate', { version: current || check.latestVersion || '' }), 'success');
       }
     }
   }
   var res = ui.selfUpdateResult;
   if (res) {
     if (res.ok && res.updated) {
-      html += '<p class="settings-status settings-status-success" role="status">' + esc(t('settings.sync.updated', { version: res.toVersion || '' })) + '</p>';
+      html += statusHtml(t('settings.sync.updated', { version: res.toVersion || '' }), 'success');
     } else if (res.ok && res.upToDate) {
-      html += '<p class="settings-status settings-status-success" role="status">' + esc(t('settings.sync.applyUpToDate', { version: res.currentVersion || res.latestVersion || '' })) + '</p>';
+      html += statusHtml(t('settings.sync.applyUpToDate', { version: res.currentVersion || res.latestVersion || '' }), 'success');
     } else if (!res.ok) {
-      html += '<p class="settings-status settings-status-error" role="status">' + esc(t('settings.sync.applyFailed', { error: errorText(res.error) })) + '</p>';
+      html += statusHtml(t('settings.sync.applyFailed', { error: errorText(res.error) }), 'error');
     }
   }
   if (ui.settingsErrors.selfUpdateApply) html += errorHtml('selfUpdateApply');
@@ -124,27 +111,26 @@ function syncSectionHtml() {
   var loading = ui.settingsLoading && !s;
   var body = '';
   if (loading) {
-    body = '<div class="settings-placeholder" role="status"><span class="spinner" aria-hidden="true"></span><span>' + esc(t('settings.loading')) + '</span></div>';
+    body = placeholderHtml(t('settings.loading'));
   } else if (!s) {
     var err = ui.settingsError ? errorText(ui.settingsError) : t('settings.loadFailed');
-    body = '<div class="settings-placeholder settings-placeholder-error" role="alert"><span>' + esc(err) + '</span>' +
-      '<button type="button" class="btn btn-secondary btn-sm" data-action="retry-settings" data-focus-key="retry-settings-sync">' + esc(t('common.retry')) + '</button></div>';
+    body = placeholderErrorHtml(err, 'retry-settings', 'retry-settings-sync');
   } else {
     var interval = Number.isInteger(s.autoSyncIntervalMinutes) ? s.autoSyncIntervalMinutes : 0;
     var intervalValues = AUTO_SYNC_INTERVALS.slice();
     if (intervalValues.indexOf(interval) === -1) intervalValues.push(interval);
     var intervalOptions = intervalValues.map(function (value) {
       var label = INTERVAL_KEYS[value] ? t(INTERVAL_KEYS[value]) : t('settings.sync.intervalCustom', { minutes: value });
-      return '<option value="' + esc(value) + '"' + (value === interval ? ' selected' : '') + '>' + esc(label) + '</option>';
-    }).join('');
+      return { value: String(value), label: label };
+    });
     var selfUrl = typeof s.selfUpdateUrl === 'string' && s.selfUpdateUrl
       ? s.selfUpdateUrl
       : (ui.settingsAbout && typeof ui.settingsAbout.repoUrl === 'string' ? ui.settingsAbout.repoUrl : '');
     var linkBusy = !!ui.selfUpdateLinkBusy;
     var linkReport = ui.selfUpdateLinkReport;
     var linkReportHtml = '';
-    if (linkReport && linkReport.kind === 'opened') linkReportHtml = '<p class="settings-status settings-status-success" role="status">' + esc(t('settings.sync.selfUpdateUrlOpened')) + '</p>';
-    else if (linkReport) linkReportHtml = '<p class="settings-status settings-status-error" role="status">' + esc(t('settings.sync.selfUpdateUrlOpenFailed', { reason: linkReport.reason || '' })) + '</p>';
+    if (linkReport && linkReport.kind === 'opened') linkReportHtml = statusHtml(t('settings.sync.selfUpdateUrlOpened'), 'success');
+    else if (linkReport) linkReportHtml = statusHtml(t('settings.sync.selfUpdateUrlOpenFailed', { reason: linkReport.reason || '' }), 'error');
     var check = mergedCheck();
     // The apply action follows the red-dot availability, even when the last manual check failed.
     var canApply = !!(ui.marketUpdate.updateAvailable && !(ui.selfUpdateResult && ui.selfUpdateResult.ok && ui.selfUpdateResult.updated));
@@ -153,8 +139,8 @@ function syncSectionHtml() {
     var busyApply = !!ui.selfUpdateApplying;
     body =
       '<div class="settings-row settings-row-stack">' +
-        '<label class="settings-label" for="settings-sync-interval">' + esc(t('settings.sync.intervalLabel')) + '</label>' +
-        '<select id="settings-sync-interval" class="settings-select" data-setting-select="syncInterval" data-focus-key="settings-interval">' + intervalOptions + '</select>' +
+        '<label class="settings-label" id="settings-sync-interval-label" for="settings-sync-interval">' + esc(t('settings.sync.intervalLabel')) + '</label>' +
+        pickerHtml({ id: 'settings-sync-interval', options: intervalOptions, value: interval, open: ui.openPicker === 'settings-sync-interval', ariaLabelledBy: 'settings-sync-interval-label', focusKey: 'settings-interval', disabled: !!ui.settingsBusy.syncInterval, rootClass: 'settings-picker', rootAttrs: 'data-setting-picker="syncInterval"' }) +
         errorHtml('syncInterval') +
       '</div>' +
       '<div class="settings-divider" aria-hidden="true"></div>' +
@@ -199,7 +185,7 @@ function syncSectionHtml() {
   }
   return '<section class="settings-group" data-settings-section="sync">' +
     '<h3 class="settings-group-title" id="settings-sync-title">' + esc(t('settings.syncTitle')) + '</h3>' +
-    '<div class="settings-card settings-card-padded">' + body + '</div>' +
+    '<div class="settings-card settings-card-padded settings-card-picker">' + body + '</div>' +
   '</section>';
 }
 

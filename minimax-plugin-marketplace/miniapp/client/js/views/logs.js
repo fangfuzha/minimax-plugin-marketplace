@@ -1,24 +1,17 @@
 // Logs page: view, filter, refresh and clear backend event logs.
-import { ui, formatDateTime, lockRefreshWidth, refreshWidthAttr, clearRefreshWidth } from '../state.js';
-import { $, esc, captureFocusKey } from '../dom.js';
+import { ui, formatDateTime, lockRefreshWidth, clearRefreshWidth } from '../state.js';
+import { $, esc, captureFocusKey, focusKey } from '../dom.js';
 import { t, errorText } from '../i18n/index.js';
-import { apiFetch } from '../api.js';
+import { apiFetch, toErrorInfo } from '../api.js';
 import { renderConfirmDialog } from '../dialogs.js';
-import { ICONS } from '../icons.js';
+import { refreshButtonHtml } from '../refresh-button.js';
+import { statusHtml, placeholderHtml, placeholderErrorHtml } from './settings/bits.js';
 
 var LEVELS = ['', 'info', 'warn', 'error'];
 var LEVEL_LABEL_KEYS = { '': 'logs.filter.all', info: 'logs.filter.info', warn: 'logs.filter.warn', error: 'logs.filter.error' };
 var LOG_LIMIT = 200;
 var seq = 0;
 
-function toErrorInfo(err) {
-  if (!err) return { code: '', message: '' };
-  if (typeof err === 'string') return { code: '', message: err };
-  return {
-    code: typeof err.code === 'string' ? err.code : '',
-    message: typeof err.message === 'string' ? err.message : String(err)
-  };
-}
 function normalizeEntry(raw) {
   if (!raw || typeof raw !== 'object') return null;
   var level = raw.level === 'error' || raw.level === 'warn' ? raw.level : 'info';
@@ -60,18 +53,18 @@ function reportHtml() {
   var report = ui.logsReport;
   if (!report) return '';
   var text = '';
-  var cls = 'settings-status-success';
+  var kind = 'success';
   if (report.kind === 'cleared') {
     text = t('logs.cleared', { count: report.count || 0 });
   } else if (report.kind === 'refreshed') {
     text = t('logs.refreshed', { count: report.count || 0 });
   } else if (report.kind === 'clear-error') {
     text = t('logs.clearFailed', { error: errorText(report.error) });
-    cls = 'settings-status-error';
+    kind = 'error';
   } else {
     return '';
   }
-  return '<p class="settings-status ' + cls + '" role="status">' + esc(text) + '</p>';
+  return statusHtml(text, kind);
 }
 function entryHtml(entry) {
   var time = entry.ts ? formatDateTime(entry.ts) : '—';
@@ -99,16 +92,15 @@ function logsHtml() {
       '<div class="logs-filters" role="group" aria-label="' + esc(t('logs.filterLabel')) + '">' + filterButtonsHtml() + '</div>' +
       '<div class="logs-actions">' +
         '<span class="logs-count">' + esc(t('logs.count', { count: ui.logsTotal || 0 })) + '</span>' +
-        '<button type="button" class="btn btn-secondary btn-sm" data-action="logs-refresh" data-focus-key="logs-refresh"' + (busy ? ' disabled' : '') + (ui.logsLoading ? ' aria-busy="true" aria-label="' + esc(t('common.refreshing')) + '"' + refreshWidthAttr('logs') : '') + '>' + (ui.logsLoading ? ICONS.refresh : esc(t('logs.refresh'))) + '</button>' +
+        refreshButtonHtml({ action: 'logs-refresh', focusKey: 'logs-refresh', disabled: busy, busy: ui.logsLoading, busyLabel: t('common.refreshing'), widthKey: 'logs', label: t('logs.refresh') }) +
         '<button type="button" class="btn btn-danger-outline btn-sm" data-action="logs-clear" data-focus-key="logs-clear"' + (busy || !entries.length ? ' disabled' : '') + '>' + esc(t(ui.logsClearing ? 'logs.clearing' : 'logs.clear')) + '</button>' +
       '</div>' +
     '</div>';
   var body = '';
   if (ui.logsLoading && !ui.logsLoaded) {
-    body = '<div class="settings-placeholder" role="status"><span class="spinner" aria-hidden="true"></span><span>' + esc(t('logs.loading')) + '</span></div>';
+    body = placeholderHtml(t('logs.loading'));
   } else if (ui.logsError && !entries.length) {
-    body = '<div class="settings-placeholder settings-placeholder-error" role="alert"><span>' + esc(errorText(ui.logsError) || t('logs.loadFailed')) + '</span>' +
-      '<button type="button" class="btn btn-secondary btn-sm" data-action="logs-retry" data-focus-key="logs-retry">' + esc(t('common.retry')) + '</button></div>';
+    body = placeholderErrorHtml(errorText(ui.logsError) || t('logs.loadFailed'), 'logs-retry', 'logs-retry');
   } else {
     var errorLine = ui.logsError ? '<p class="settings-error" role="alert">' + esc(errorText(ui.logsError)) + '</p>' : '';
     if (!entries.length) {
@@ -127,15 +119,8 @@ function renderLogs() {
   ui.focusLogs = null;
   panel.innerHTML = logsHtml();
   if (!key) return;
-  var nodes = typeof panel.querySelectorAll === 'function' ? panel.querySelectorAll('[data-focus-key]') : [];
-  for (var i = 0; i < nodes.length; i++) {
-    if (nodes[i].getAttribute('data-focus-key') === key) {
-      if (!nodes[i].disabled && typeof nodes[i].focus === 'function') nodes[i].focus();
-      // Keep the pending key while the control is busy so focus returns when it re-enables.
-      else ui.focusLogs = key;
-      break;
-    }
-  }
+  // Keep the pending key while the control is busy so focus returns when it re-enables.
+  if (focusKey(panel, key) === 'disabled') ui.focusLogs = key;
 }
 
 async function loadLogs(options) {

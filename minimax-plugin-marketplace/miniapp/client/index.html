@@ -59,18 +59,20 @@
             </span>
             <input id="market-search" type="search" placeholder="搜索插件名称或描述" data-i18n-placeholder="market.searchPlaceholder" autocomplete="off" spellcheck="false">
           </div>
-          <span class="select-wrap">
-            <select id="market-category" aria-label="按分类筛选" data-i18n-aria-label="market.filterCategory">
-              <option value="">全部分类</option>
-            </select>
-            <span class="select-chevron" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
-          </span>
-          <span class="select-wrap">
-            <select id="market-source" aria-label="按来源筛选" data-i18n-aria-label="market.filterSource">
-              <option value="">全部来源</option>
-            </select>
-            <span class="select-chevron" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
-          </span>
+          <div class="picker" data-picker-root="market-category">
+            <button type="button" id="market-category" class="picker-trigger" data-action="toggle-picker" data-picker-id="market-category" aria-haspopup="listbox" aria-expanded="false" aria-controls="market-category-menu" aria-label="按分类筛选" data-i18n-aria-label="market.filterCategory" data-focus-key="market-category">
+              <span class="picker-value" id="market-category-value" data-i18n="market.allCategories">全部分类</span>
+              <span class="picker-chevron" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
+            </button>
+            <div id="market-category-menu" class="picker-menu" role="listbox" aria-label="按分类筛选" hidden></div>
+          </div>
+          <div class="picker" data-picker-root="market-source">
+            <button type="button" id="market-source" class="picker-trigger" data-action="toggle-picker" data-picker-id="market-source" aria-haspopup="listbox" aria-expanded="false" aria-controls="market-source-menu" aria-label="按来源筛选" data-i18n-aria-label="market.filterSource" data-focus-key="market-source">
+              <span class="picker-value" id="market-source-value" data-i18n="market.allSources">全部来源</span>
+              <span class="picker-chevron" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
+            </button>
+            <div id="market-source-menu" class="picker-menu" role="listbox" aria-label="按来源筛选" hidden></div>
+          </div>
         </div>
         <div class="panel-head">
           <h2 class="visually-hidden" data-i18n="panel.market">插件市场</h2>

@@ -1,5 +1,5 @@
 import { data, ui, firstText, formatDateTime, updateCache } from '../state.js';
-import { $, esc, iconHtml, loadingHtml, stateIcon, captureFocusKey, restoreFocusKey, hasFocusKey } from '../dom.js';
+import { $, esc, iconHtml, loadingHtml, stateBoxHtml, captureFocusKey, restoreFocusKey, hasFocusKey } from '../dom.js';
 import { t, errorText, errVar } from '../i18n/index.js';
 import { apiFetch, unwrap, pickList } from '../api.js';
 import { normalizeInstalled, installedByName } from '../models.js';
@@ -107,9 +107,15 @@ function renderInstalled() {
   summary.textContent = items.length ? t('installed.summary', { count: items.length }) : '';
   if (!items.length) {
     if (data.installedError) {
-      stateEl.innerHTML = '<div class="state-box state-error">' + stateIcon('error') + '<h3>' + esc(t('installed.loadFailedTitle')) + '</h3><p>' + esc(errorText(data.installedError)) + '</p><button type="button" class="btn btn-secondary" data-action="retry-installed">' + esc(t('common.retry')) + '</button></div>';
+      stateEl.innerHTML = stateBoxHtml({
+        error: true,
+        icon: 'error',
+        title: t('installed.loadFailedTitle'),
+        body: errorText(data.installedError),
+        action: { action: 'retry-installed', label: t('common.retry') }
+      });
     } else {
-      stateEl.innerHTML = '<div class="state-box">' + stateIcon('empty') + '<h3>' + esc(t('installed.emptyTitle')) + '</h3><p>' + esc(t('installed.emptyBody')) + '</p></div>';
+      stateEl.innerHTML = stateBoxHtml({ icon: 'empty', title: t('installed.emptyTitle'), body: t('installed.emptyBody') });
     }
     stateEl.hidden = false;
     listEl.hidden = true;

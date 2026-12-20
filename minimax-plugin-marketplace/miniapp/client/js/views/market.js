@@ -1,9 +1,10 @@
-import { state, data, env, runtime, saveViewNow, saveViewSoon, updateCache } from '../state.js';
-import { $, esc, iconHtml, loadingHtml, skeletonHtml, stateIcon, captureFocusKey, restoreFocusKey } from '../dom.js';
+import { state, data, env, runtime, saveViewNow, saveViewSoon, updateCache, ui } from '../state.js';
+import { $, esc, iconHtml, loadingHtml, skeletonHtml, stateBoxHtml, captureFocusKey, restoreFocusKey } from '../dom.js';
 import { t, errorText, sourceDisplayName, sourceErrorText } from '../i18n/index.js';
 import { apiFetch, pickList, unwrap, makeError } from '../api.js';
 import { normalizeEntry, enrichEntry, filterCatalog, flattenRepositorySources } from '../models.js';
 import { reportFailure, clearFailure } from '../feedback.js';
+import { syncPicker, focusPickerTrigger } from '../picker.js';
 
 async function fetchCatalogRaw(params) {
   var qs = params.toString();
@@ -82,8 +83,6 @@ async function loadCatalog() {
 }
 
 function renderCategoryOptions() {
-  var select = $('market-category');
-  if (!select) return;
   var base = Array.isArray(data.catalogAll) ? data.catalogAll : data.catalog;
   var set = {};
   base.forEach(function (e) {
@@ -91,14 +90,8 @@ function renderCategoryOptions() {
   });
   if (state.category) set[state.category] = true;
   var list = Object.keys(set).sort(function (a, b) { return a.localeCompare(b, env.currentLang === 'zh' ? 'zh-CN' : 'en-US'); });
-  var sig = env.currentLang + '|' + list.join('|');
-  if (select.getAttribute('data-sig') !== sig) {
-    select.innerHTML = '<option value="">' + esc(t('market.allCategories')) + '</option>' + list.map(function (c) {
-      return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
-    }).join('');
-    select.setAttribute('data-sig', sig);
-  }
-  select.value = state.category;
+  var options = [{ value: '', label: t('market.allCategories') }].concat(list.map(function (c) { return { value: c, label: c }; }));
+  syncPicker({ pickerId: 'market-category', options: options, value: state.category, open: ui.openPicker === 'market-category', ariaLabel: t('market.filterCategory') });
 }
 function pruneSourceFilter(repositories) {
   if (!state.source || !data.sourcesLoaded) return false;
@@ -109,25 +102,32 @@ function pruneSourceFilter(repositories) {
   return true;
 }
 function renderSourceOptions() {
-  var select = $('market-source');
-  if (!select) return false;
   var repositories = flattenRepositorySources(data.sources);
   var pruned = pruneSourceFilter(repositories);
   var seen = {};
-  var options = '<option value="">' + esc(t('market.allSources')) + '</option>';
+  var options = [{ value: '', label: t('market.allSources') }];
   repositories.forEach(function (s) {
     if (s.id && !seen[s.id]) {
       seen[s.id] = true;
-      options += '<option value="' + esc(s.id) + '">' + esc(sourceDisplayName(s)) + '</option>';
+      options.push({ value: s.id, label: sourceDisplayName(s) });
     }
   });
-  var sig = env.currentLang + '|' + options;
-  if (select.getAttribute('data-sig') !== sig) {
-    select.innerHTML = options;
-    select.setAttribute('data-sig', sig);
-  }
-  select.value = state.source;
+  syncPicker({ pickerId: 'market-source', options: options, value: state.source, open: ui.openPicker === 'market-source', ariaLabel: t('market.filterSource') });
   return pruned;
+}
+function applyCategoryFilter(value) {
+  state.category = typeof value === 'string' ? value : '';
+  saveViewNow();
+  renderCategoryOptions();
+  loadCatalog();
+  focusPickerTrigger('market-category');
+}
+function applySourceFilter(value) {
+  state.source = typeof value === 'string' ? value : '';
+  saveViewNow();
+  renderSourceOptions();
+  loadCatalog();
+  focusPickerTrigger('market-source');
 }
 function renderMarketCount() {
   var countEl = $('market-count');
@@ -199,13 +199,34 @@ function renderMarket() {
   gridEl.hidden = true;
   gridEl.setAttribute('aria-busy', 'false');
   if (data.catalogError) {
-    stateEl.innerHTML = '<div class="state-box state-error">' + stateIcon('error') + '<h3>' + esc(t('market.loadFailedTitle')) + '</h3><p>' + esc(errorText(data.catalogError)) + '</p><button type="button" class="btn btn-secondary" data-action="retry-market">' + esc(t('common.retry')) + '</button></div>';
+    stateEl.innerHTML = stateBoxHtml({
+      error: true,
+      icon: 'error',
+      title: t('market.loadFailedTitle'),
+      body: errorText(data.catalogError),
+      action: { action: 'retry-market', label: t('common.retry') }
+    });
   } else if (hasFilter) {
-    stateEl.innerHTML = '<div class="state-box">' + stateIcon('search') + '<h3>' + esc(t('market.emptyFilteredTitle')) + '</h3><p>' + esc(t('market.emptyFilteredBody')) + '</p><button type="button" class="btn btn-secondary" data-action="clear-filters">' + esc(t('market.clearFilters')) + '</button></div>';
+    stateEl.innerHTML = stateBoxHtml({
+      icon: 'search',
+      title: t('market.emptyFilteredTitle'),
+      body: t('market.emptyFilteredBody'),
+      action: { action: 'clear-filters', label: t('market.clearFilters') }
+    });
   } else if (!repositories.length && data.sourcesLoaded) {
-    stateEl.innerHTML = '<div class="state-box">' + stateIcon('source') + '<h3>' + esc(t('market.noSourcesTitle')) + '</h3><p>' + esc(t('market.noSourcesBody')) + '</p><button type="button" class="btn btn-primary" data-action="go-sources">' + esc(t('market.goAddSource')) + '</button></div>';
+    stateEl.innerHTML = stateBoxHtml({
+      icon: 'source',
+      title: t('market.noSourcesTitle'),
+      body: t('market.noSourcesBody'),
+      action: { action: 'go-sources', label: t('market.goAddSource'), variant: 'btn-primary' }
+    });
   } else {
-    stateEl.innerHTML = '<div class="state-box">' + stateIcon('empty') + '<h3>' + esc(t('market.emptyTitle')) + '</h3><p>' + esc(t('market.emptyBody')) + '</p><button type="button" class="btn btn-secondary" data-action="go-sources">' + esc(t('market.manageSources')) + '</button></div>';
+    stateEl.innerHTML = stateBoxHtml({
+      icon: 'empty',
+      title: t('market.emptyTitle'),
+      body: t('market.emptyBody'),
+      action: { action: 'go-sources', label: t('market.manageSources') }
+    });
   }
   stateEl.hidden = false;
 }
@@ -214,11 +235,12 @@ function clearFilters() {
   state.q = '';
   state.category = '';
   state.source = '';
-  $('market-search').value = '';
-  $('market-category').value = '';
-  $('market-source').value = '';
+  var search = $('market-search');
+  if (search) search.value = '';
+  renderCategoryOptions();
+  renderSourceOptions();
   saveViewNow();
   loadCatalog();
 }
 
-export { loadCatalog, renderMarket, renderMarketCount, renderCategoryOptions, renderSourceOptions, clearFilters };
+export { loadCatalog, renderMarket, renderMarketCount, renderCategoryOptions, renderSourceOptions, applyCategoryFilter, applySourceFilter, clearFilters };

@@ -1,8 +1,9 @@
 // Settings section: storage directories, cache cleanup and auto-clean toggle.
-import { ui, CLEARABLE_STORAGE_TARGETS, formatBytes, refreshWidthAttr } from '../../state.js';
+import { ui, CLEARABLE_STORAGE_TARGETS, formatBytes } from '../../state.js';
 import { esc } from '../../dom.js';
 import { t, errorText } from '../../i18n/index.js';
-import { ICONS } from '../../icons.js';
+import { refreshButtonHtml } from '../../refresh-button.js';
+import { errorHtml, noticeHtml, switchHtml, statusHtml, placeholderHtml, placeholderErrorHtml } from './bits.js';
 
 var TARGET_KEYS = {
   data: 'settings.storage.target.data',
@@ -17,16 +18,6 @@ var TARGET_KEYS = {
 function storageTargetLabel(target) {
   return TARGET_KEYS[target] ? t(TARGET_KEYS[target]) : String(target || '');
 }
-function errorHtml(field) {
-  var err = ui.settingsErrors[field];
-  if (!err) return '';
-  return '<p class="settings-error" role="alert">' + esc(errorText(err)) + '</p>';
-}
-function noticeHtml(key) {
-  var notice = ui.settingsNotices[key];
-  if (!notice) return '';
-  return '<p class="settings-notice" role="status">' + esc(t(notice)) + '</p>';
-}
 function sizeText(dir) {
   if (!dir || dir.exists !== true || typeof dir.sizeBytes !== 'number') return '—';
   return formatBytes(dir.sizeBytes);
@@ -36,12 +27,12 @@ function storageReportHtml() {
   if (!report) return '';
   var label = storageTargetLabel(report.target);
   var text = '';
-  var cls = 'settings-status-success';
+  var kind = 'success';
   if (report.kind === 'opened') {
     text = t('settings.storage.opened', { label: label });
   } else if (report.kind === 'open-error') {
     text = t('settings.storage.openFailed', { reason: report.reason || '' });
-    cls = 'settings-status-error';
+    kind = 'error';
   } else if (report.kind === 'cleared') {
     text = t('settings.storage.clearDone', {
       label: label,
@@ -50,9 +41,9 @@ function storageReportHtml() {
     });
   } else if (report.kind === 'clear-error') {
     text = t('settings.storage.clearFailed', { error: errorText(report.error) });
-    cls = 'settings-status-error';
+    kind = 'error';
   }
-  return '<p class="settings-status ' + cls + '" role="status">' + esc(text) + '</p>';
+  return statusHtml(text, kind);
 }
 function storageDirsHtml(storage) {
   var dirs = Array.isArray(storage.dirs) ? storage.dirs : [];
@@ -90,26 +81,23 @@ function storageSectionHtml() {
     toggle =
       '<div class="settings-row settings-row-inline">' +
         '<span class="settings-label" id="settings-auto-clean-label">' + esc(t('settings.storage.autoCleanLabel')) + '</span>' +
-        '<button type="button" class="switch' + (autoCleanChecked ? ' switch-on' : '') + '" role="switch" aria-checked="' + (autoCleanChecked ? 'true' : 'false') + '" aria-labelledby="settings-auto-clean-label" data-action="toggle-setting" data-setting="autoCleanDownloads" data-focus-key="settings-autoCleanDownloads"' + (autoCleanDisabled ? ' disabled' : '') + '>' +
-          '<span class="switch-thumb" aria-hidden="true"></span>' +
-        '</button>' +
+        switchHtml('autoCleanDownloads', autoCleanChecked, 'settings-auto-clean-label', autoCleanDisabled) +
       '</div>' +
       errorHtml('autoCleanDownloads') +
       '<div class="settings-divider" aria-hidden="true"></div>';
   }
   var body = '';
   if (loading) {
-    body = '<div class="settings-placeholder" role="status"><span class="spinner" aria-hidden="true"></span><span>' + esc(t('settings.storage.loading')) + '</span></div>';
+    body = placeholderHtml(t('settings.storage.loading'));
   } else if (!storage) {
     var err = ui.settingsStorageError ? errorText(ui.settingsStorageError) : t('settings.storageLoadFailed');
-    body = '<div class="settings-placeholder settings-placeholder-error" role="alert"><span>' + esc(err) + '</span>' +
-      '<button type="button" class="btn btn-secondary btn-sm" data-action="retry-storage" data-focus-key="settings-storage-retry">' + esc(t('common.retry')) + '</button></div>';
+    body = placeholderErrorHtml(err, 'retry-storage', 'settings-storage-retry');
   } else {
     var total = typeof storage.totalSizeBytes === 'number' ? formatBytes(storage.totalSizeBytes) : '—';
     body =
       '<div class="settings-row settings-row-inline settings-storage-head">' +
         '<span class="settings-meta">' + esc(t('settings.storage.total', { size: total })) + '</span>' +
-        '<button type="button" class="btn btn-secondary btn-sm" data-action="storage-refresh" data-focus-key="settings-storage-refresh"' + (ui.settingsStorageLoading ? ' disabled aria-busy="true" aria-label="' + esc(t('common.refreshing')) + '"' + refreshWidthAttr('storage') : '') + '>' + (ui.settingsStorageLoading ? ICONS.refresh : esc(t('common.refresh'))) + '</button>' +
+        refreshButtonHtml({ action: 'storage-refresh', focusKey: 'settings-storage-refresh', disabled: ui.settingsStorageLoading, busy: ui.settingsStorageLoading, busyLabel: t('common.refreshing'), widthKey: 'storage', label: t('common.refresh') }) +
       '</div>' +
       (ui.settingsStorageError ? '<p class="settings-error" role="alert">' + esc(errorText(ui.settingsStorageError)) + '</p>' : '') +
       storageReportHtml() +

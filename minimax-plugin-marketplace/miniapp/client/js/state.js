@@ -54,7 +54,7 @@ export const data = {
   cacheSavedAt: 0, detailCache: {}
 };
 export const ui = {
-  pendingDeleteId: null, sourceBusy: {}, addError: null, addBusy: false, revealBusy: null,
+  openPicker: null, pendingDeleteId: null, sourceBusy: {}, addError: null, addBusy: false, revealBusy: null,
   pendingUninstallName: null, uninstallBusy: null, updateBusy: null,
   refreshing: false, refreshWidths: {}, lastFocus: null, searchTimer: null, viewTimer: null,
   focusDrawer: null, focusSources: null, sourcesSection: 'subscriptions', sourceDetail: null, focusInstalled: null, focusConfirm: null, status: null,
@@ -71,7 +71,7 @@ export const ui = {
   selfUpdateLinkBusy: false, selfUpdateLinkReport: null,
   logsEntries: [], logsTotal: 0, logsLoaded: false,
   logsLoading: false, logsClearing: false, logsLevel: '', logsError: null, logsReport: null,
-  pendingLogsClear: false
+  pendingLogsClear: false, colorPickerOpen: false
 };
 export const env = { langMode: 'auto', accentMode: 'system', accentCustom: '#007aff', appearanceMode: 'auto', backgroundCustom: '', foregroundMode: 'auto', foregroundCustom: '', hostTheme: null, hostLanguage: null, currentLang: 'zh' };
 export const runtime = { catalogSeq: 0 };
@@ -241,4 +241,14 @@ function clearRefreshWidth(key) {
   delete ui.refreshWidths[key];
 }
 
-export { firstText, formatBytes, formatDateTime, parseVersion, compareSemver, loadCache, updateCache, rememberDetail, loadView, saveViewNow, saveViewSoon, lockRefreshWidth, refreshWidthAttr, clearRefreshWidth };
+// Which confirmation dialog is pending, if any. Lives here so dom.js can compute
+// background inertness without importing dialogs.js (which imports dom.js).
+function confirmKind() {
+  if (ui.pendingUninstallName) return 'uninstall';
+  if (ui.pendingDeleteId) return 'source-delete';
+  if (ui.pendingClearTarget) return 'storage-clear';
+  if (ui.pendingLogsClear) return 'logs-clear';
+  return null;
+}
+
+export { firstText, formatBytes, formatDateTime, parseVersion, compareSemver, loadCache, updateCache, rememberDetail, loadView, saveViewNow, saveViewSoon, lockRefreshWidth, refreshWidthAttr, clearRefreshWidth, confirmKind };

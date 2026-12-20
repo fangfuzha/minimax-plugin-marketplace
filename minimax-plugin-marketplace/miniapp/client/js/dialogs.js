@@ -1,16 +1,9 @@
-import { state, ui, hooks } from './state.js';
-import { $, esc } from './dom.js';
+import { ui, hooks, confirmKind } from './state.js';
+import { $, esc, syncAppInert } from './dom.js';
 import { ICONS } from './icons.js';
 import { t, sourceDisplayName } from './i18n/index.js';
 import { installedByName, sourceById } from './models.js';
 
-function confirmKind() {
-  if (ui.pendingUninstallName) return 'uninstall';
-  if (ui.pendingDeleteId) return 'source-delete';
-  if (ui.pendingClearTarget) return 'storage-clear';
-  if (ui.pendingLogsClear) return 'logs-clear';
-  return null;
-}
 function renderConfirmDialog() {
   var layer = $('confirm-layer');
   var dialog = $('confirm-dialog');
@@ -20,12 +13,12 @@ function renderConfirmDialog() {
   if (!kind) {
     layer.hidden = true;
     dialog.innerHTML = '';
-    app.inert = !!(state.drawer || ui.sourceDetail);
+    syncAppInert();
     ui.focusConfirm = null;
     return;
   }
   layer.hidden = false;
-  app.inert = true;
+  syncAppInert();
   var html = '';
   if (kind === 'uninstall') {
     var name = ui.pendingUninstallName;

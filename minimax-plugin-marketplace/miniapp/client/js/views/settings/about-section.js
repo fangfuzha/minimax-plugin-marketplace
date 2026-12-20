@@ -2,14 +2,15 @@
 import { ui } from '../../state.js';
 import { esc } from '../../dom.js';
 import { t, errorText } from '../../i18n/index.js';
+import { statusHtml, placeholderHtml, placeholderErrorHtml } from './bits.js';
 
 function aboutReportHtml() {
   var report = ui.aboutReport;
   if (!report) return '';
   if (report.kind === 'opened') {
-    return '<p class="settings-status settings-status-success" role="status">' + esc(t('settings.about.openDone')) + '</p>';
+    return statusHtml(t('settings.about.openDone'), 'success');
   }
-  return '<p class="settings-status settings-status-error" role="status">' + esc(t('settings.about.openFailed', { reason: report.reason || '' })) + '</p>';
+  return statusHtml(t('settings.about.openFailed', { reason: report.reason || '' }), 'error');
 }
 
 function aboutSectionHtml() {
@@ -17,11 +18,10 @@ function aboutSectionHtml() {
   var loading = ui.settingsAboutLoading && !about;
   var body = '';
   if (loading) {
-    body = '<div class="settings-placeholder" role="status"><span class="spinner" aria-hidden="true"></span><span>' + esc(t('settings.loading')) + '</span></div>';
+    body = placeholderHtml(t('settings.loading'));
   } else if (!about) {
     var err = ui.settingsAboutError ? errorText(ui.settingsAboutError) : t('settings.aboutLoadFailed');
-    body = '<div class="settings-placeholder settings-placeholder-error" role="alert"><span>' + esc(err) + '</span>' +
-      '<button type="button" class="btn btn-secondary btn-sm" data-action="retry-about" data-focus-key="settings-about-retry">' + esc(t('common.retry')) + '</button></div>';
+    body = placeholderErrorHtml(err, 'retry-about', 'settings-about-retry');
   } else {
     var name = about.displayName || t('settings.about.name');
     var version = about.version || '—';

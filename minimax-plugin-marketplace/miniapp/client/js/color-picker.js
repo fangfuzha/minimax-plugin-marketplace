@@ -1,5 +1,6 @@
 // Custom macOS-style color picker modal (shared by accent, foreground and background settings).
-import { $, esc } from './dom.js';
+import { $, esc, trapFocus, syncAppInert } from './dom.js';
+import { ui } from './state.js';
 import { ICONS } from './icons.js';
 import { t } from './i18n/index.js';
 
@@ -260,7 +261,6 @@ function wirePickerDialog(dialog) {
 function openColorPicker(options) {
   var layer = $('color-picker-layer');
   var dialog = $('color-picker-dialog');
-  var app = $('app');
   if (!layer || !dialog) return;
   var opts = options || {};
   var kind = opts.kind === 'background' ? 'background' : (opts.kind === 'foreground' ? 'foreground' : 'accent');
@@ -277,7 +277,8 @@ function openColorPicker(options) {
     pointerId: null,
     onConfirm: typeof opts.onConfirm === 'function' ? opts.onConfirm : null
   };
-  if (app) app.inert = true;
+  ui.colorPickerOpen = true;
+  syncAppInert();
   layer.hidden = false;
   dialog.innerHTML = pickerHtml();
   wirePickerDialog(dialog);
@@ -291,12 +292,12 @@ function closeColorPicker() {
   var layer = $('color-picker-layer');
   var dialog = $('color-picker-dialog');
   var settingsPanel = $('panel-settings');
-  var app = $('app');
   var kind = pickerState ? pickerState.kind : null;
   pickerState = null;
   if (layer) layer.hidden = true;
   if (dialog) dialog.innerHTML = '';
-  if (app) app.inert = false;
+  ui.colorPickerOpen = false;
+  syncAppInert();
   if (kind) {
     var target = settingsPanel ? settingsPanel.querySelector('[data-focus-key="' + triggerKeyFor(kind) + '"]') : null;
     if (target && typeof target.focus === 'function') target.focus();
@@ -330,25 +331,7 @@ function handleColorPickerKey(event) {
   if (event.key !== 'Tab') return false;
   var dialog = $('color-picker-dialog');
   if (!dialog) return false;
-  var candidates = dialog.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
-  var focusables = [];
-  for (var i = 0; i < candidates.length; i++) {
-    if (typeof candidates[i].getClientRects === 'function' ? candidates[i].getClientRects().length > 0 : true) focusables.push(candidates[i]);
-  }
-  if (!focusables.length) {
-    event.preventDefault();
-    if (typeof dialog.focus === 'function') dialog.focus();
-    return true;
-  }
-  var first = focusables[0];
-  var last = focusables[focusables.length - 1];
-  var active = document.activeElement;
-  if (event.shiftKey) {
-    if (active === first || !dialog.contains(active)) { event.preventDefault(); last.focus(); }
-  } else if (active === last || !dialog.contains(active)) {
-    event.preventDefault();
-    first.focus();
-  }
+  trapFocus(event, dialog);
   return true;
 }
 

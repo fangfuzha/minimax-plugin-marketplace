@@ -49,7 +49,7 @@ test('settings: defaults, about metadata and open-repo opener', async () => {
     ok: true,
     name: 'minimax-plugin-marketplace',
     displayName: '插件市场',
-    version: '1.1.0',
+    version: '1.2.0',
     description: '第三方插件市场：添加多个市场源，浏览、校验并安装插件包。',
     repoUrl: REPO_URL,
   });

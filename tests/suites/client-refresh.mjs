@@ -77,6 +77,7 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     const models = await import(pathToFileURL(join(tempRoot, 'js', 'models.mjs')).href);
     const marketView = await import(pathToFileURL(join(tempRoot, 'js', 'views', 'market.mjs')).href);
     const drawerView = await import(pathToFileURL(join(tempRoot, 'js', 'views', 'drawer.mjs')).href);
+    const pickerModule = await import(pathToFileURL(join(tempRoot, 'js', 'picker.mjs')).href);
     const { state: viewState, data, ui, env, hooks } = stateModule;
     env.currentLang = 'zh';
     env.langMode = 'zh';
@@ -131,7 +132,7 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
         return jsonResponse(200, { ok: true, dirs: [], totalSizeBytes: 0 });
       }
       if (url === '/api/about' && method === 'GET') {
-        return jsonResponse(200, { ok: true, name: 'minimax-plugin-marketplace', displayName: '插件市场', version: '1.1.0', description: 'demo', repoUrl: 'https://github.com/fangfuzha/minimax-plugin-marketplace' });
+        return jsonResponse(200, { ok: true, name: 'minimax-plugin-marketplace', displayName: '插件市场', version: '1.2.0', description: 'demo', repoUrl: 'https://github.com/fangfuzha/minimax-plugin-marketplace' });
       }
       if (url === '/api/logs?limit=200' && method === 'GET') {
         return jsonResponse(200, { ok: true, entries: [], total: 0 });
@@ -370,10 +371,100 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     data.sourcesLoaded = true;
     viewState.source = '';
     marketView.renderSourceOptions();
-    const sourceSelect = globalThis.document.getElementById('market-source');
-    assert.ok(sourceSelect.innerHTML.includes('value="child1"') && sourceSelect.innerHTML.includes('Child Repo'), 'subscription child is a source option');
-    assert.ok(sourceSelect.innerHTML.includes('value="src1"'), 'standalone index source is a source option');
-    assert.equal(sourceSelect.innerHTML.includes('list1'), false, 'subscription list source is never a source option');
+    const sourceMenu = globalThis.document.getElementById('market-source-menu');
+    const sourceValue = globalThis.document.getElementById('market-source-value');
+    assert.ok(sourceMenu.innerHTML.includes('data-value="child1"') && sourceMenu.innerHTML.includes('Child Repo'), 'subscription child is a source option');
+    assert.ok(sourceMenu.innerHTML.includes('data-value="src1"'), 'standalone index source is a source option');
+    assert.equal(sourceMenu.innerHTML.includes('data-value="list1"'), false, 'subscription list source is never a source option');
+    assert.equal(sourceValue.textContent, '全部来源', 'trigger shows the all-sources label when unfiltered');
+    ui.openPicker = 'market-source';
+    marketView.renderSourceOptions();
+    assert.equal(globalThis.document.getElementById('market-source').getAttribute('aria-expanded'), 'true', 'open picker expands its trigger');
+    assert.equal(sourceMenu.hidden, false, 'open picker shows its menu');
+    ui.openPicker = null;
+    marketView.renderSourceOptions();
+    assert.equal(globalThis.document.getElementById('market-source').getAttribute('aria-expanded'), 'false', 'closed picker collapses its trigger');
+    assert.equal(sourceMenu.hidden, true, 'closed picker hides its menu');
+
+    // The shared picker module toggles open/closed, restores focus and handles its own keys.
+    ui.openPicker = null;
+    globalThis.document.activeElement = null;
+    assert.equal(pickerModule.togglePicker('market-source'), true, 'togglePicker opens a picker');
+    assert.equal(ui.openPicker, 'market-source');
+    assert.equal(globalThis.document.getElementById('market-source').getAttribute('aria-expanded'), 'true');
+    assert.equal(sourceMenu.hidden, false);
+    assert.equal(pickerModule.togglePicker('market-source'), false, 'togglePicker on the same picker closes it');
+    assert.equal(ui.openPicker, null);
+    assert.equal(sourceMenu.hidden, true);
+    assert.equal(globalThis.document.activeElement, globalThis.document.getElementById('market-source'), 'closing restores focus to the trigger');
+    pickerModule.togglePicker('market-source');
+    const escEvent = { key: 'Escape', target: globalThis.document.getElementById('market-source'), prevented: false, stopped: false, preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } };
+    assert.equal(pickerModule.handlePickerKey(escEvent), true, 'Escape is handled by the open picker');
+    assert.equal(escEvent.prevented, true);
+    assert.equal(escEvent.stopped, true);
+    assert.equal(ui.openPicker, null);
+    assert.equal(sourceMenu.hidden, true);
+    assert.equal(globalThis.document.activeElement, globalThis.document.getElementById('market-source'), 'Escape restores focus to the trigger');
+    globalThis.document.activeElement = null;
+    const sourceTrigger = globalThis.document.getElementById('market-source');
+    sourceTrigger.setAttribute('data-action', 'toggle-picker');
+    sourceTrigger.setAttribute('data-picker-id', 'market-source');
+    const downEvent = { key: 'ArrowDown', target: sourceTrigger, prevented: false, preventDefault() { this.prevented = true; } };
+    assert.equal(pickerModule.handlePickerKey(downEvent), true, 'ArrowDown on a closed trigger opens the picker');
+    assert.equal(downEvent.prevented, true);
+    assert.equal(ui.openPicker, 'market-source');
+    assert.equal(sourceMenu.hidden, false);
+    pickerModule.closePicker(false);
+    assert.equal(ui.openPicker, null);
+    assert.equal(sourceMenu.hidden, true);
+    const originalQsa = sourceMenu.querySelectorAll;
+    const fakeOptions = [0, 1, 2].map(() => ({ focused: false, getAttribute(key) { return key === 'data-action' ? 'pick-option' : null; }, focus() { this.focused = true; } }));
+    sourceMenu.querySelectorAll = (sel) => (sel === '[data-action="pick-option"]' ? fakeOptions : []);
+    pickerModule.togglePicker('market-source');
+    const optionDownEvent = { key: 'ArrowDown', target: fakeOptions[0], prevented: false, preventDefault() { this.prevented = true; } };
+    assert.equal(pickerModule.handlePickerKey(optionDownEvent), true, 'ArrowDown moves focus to the next option');
+    assert.equal(fakeOptions[1].focused, true);
+    assert.equal(optionDownEvent.prevented, true);
+    const optionEndEvent = { key: 'End', target: fakeOptions[0], prevented: false, preventDefault() { this.prevented = true; } };
+    assert.equal(pickerModule.handlePickerKey(optionEndEvent), true, 'End jumps to the last option');
+    assert.equal(fakeOptions[2].focused, true);
+    const optionHomeEvent = { key: 'Home', target: fakeOptions[2], prevented: false, preventDefault() { this.prevented = true; } };
+    assert.equal(pickerModule.handlePickerKey(optionHomeEvent), true, 'Home jumps to the first option');
+    assert.equal(fakeOptions[0].focused, true);
+    sourceMenu.querySelectorAll = originalQsa;
+    pickerModule.closePicker(false);
+
+    // Open menus stay inside the viewport: right-align near the right edge, flip above near the bottom.
+    const prevWindow = globalThis.window;
+    const rectTrigger = globalThis.document.getElementById('market-source');
+    const originalTriggerRect = rectTrigger.getBoundingClientRect;
+    const originalMenuRect = sourceMenu.getBoundingClientRect;
+    try {
+      globalThis.window = { innerWidth: 600, innerHeight: 600 };
+      rectTrigger.getBoundingClientRect = () => ({ left: 480, right: 580, top: 40, bottom: 72, width: 100, height: 32 });
+      sourceMenu.getBoundingClientRect = () => ({ left: 0, top: 0, width: 220, height: 160 });
+      pickerModule.togglePicker('market-source');
+      assert.equal(sourceMenu.getAttribute('data-align'), 'end', 'menu right-aligns when it would overflow the right edge');
+      assert.equal(sourceMenu.getAttribute('data-flip'), null, 'no vertical flip when there is room below');
+      pickerModule.closePicker(false);
+
+      rectTrigger.getBoundingClientRect = () => ({ left: 100, right: 200, top: 560, bottom: 592, width: 100, height: 32 });
+      pickerModule.togglePicker('market-source');
+      assert.equal(sourceMenu.getAttribute('data-flip'), 'up', 'menu flips above the trigger near the bottom edge');
+      assert.equal(sourceMenu.getAttribute('data-align'), null, 'no horizontal shift when the menu fits');
+      pickerModule.closePicker(false);
+
+      rectTrigger.getBoundingClientRect = () => ({ left: 20, right: 120, top: 20, bottom: 52, width: 100, height: 32 });
+      pickerModule.togglePicker('market-source');
+      assert.equal(sourceMenu.getAttribute('data-align'), null, 'no right alignment when there is room on the right');
+      assert.equal(sourceMenu.getAttribute('data-flip'), null, 'no flip when there is room below');
+      pickerModule.closePicker(false);
+      assert.equal(ui.openPicker, null, 'viewport positioning leaves the picker closed');
+    } finally {
+      rectTrigger.getBoundingClientRect = originalTriggerRect;
+      sourceMenu.getBoundingClientRect = originalMenuRect;
+      if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+    }
 
     assert.equal(models.sourceById('child1').isChild, true, 'sourceById resolves subscription children');
     assert.equal(models.sourceById('child1').parentSourceId, 'list1');

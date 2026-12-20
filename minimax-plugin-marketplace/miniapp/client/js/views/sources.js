@@ -1,14 +1,14 @@
-import { state, data, ui, env, formatDateTime, SCHEME_PREFIX, updateCache, lockRefreshWidth, refreshWidthAttr, clearRefreshWidth } from '../state.js';
-import { $, esc, loadingHtml, stateIcon, captureFocusKey, restoreFocusKey } from '../dom.js';
+import { data, ui, env, formatDateTime, SCHEME_PREFIX, updateCache, lockRefreshWidth, clearRefreshWidth } from '../state.js';
+import { $, esc, loadingHtml, stateBoxHtml, captureFocusKey, restoreFocusKey, trapFocus, syncAppInert, tabButtonHtml } from '../dom.js';
 import { t, errorText, sourceErrorText, sourceErrorDescriptor, sourceDisplayName, errVar } from '../i18n/index.js';
 import { apiFetch, unwrap, pickList } from '../api.js';
 import { normalizeSource, normalizeConflict, normalizeEntry, flattenRepositorySources, sourceById } from '../models.js';
 import { reportFailure, clearFailure, setStatus } from '../feedback.js';
 import { loadCatalog, renderMarket, renderSourceOptions } from './market.js';
 import { loadInstalled } from './installed.js';
-import { confirmKind, renderConfirmDialog } from '../dialogs.js';
-import { isColorPickerOpen } from '../color-picker.js';
+import { renderConfirmDialog } from '../dialogs.js';
 import { ICONS } from '../icons.js';
+import { refreshButtonHtml } from '../refresh-button.js';
 
 var SOURCE_SECTIONS = ['subscriptions', 'repositories'];
 function normalizeSourcesSection(section) {
@@ -77,11 +77,6 @@ function findRepositorySource(id) {
   }
   return null;
 }
-function restoreAppInert() {
-  var app = $('app');
-  if (!app) return;
-  app.inert = !!(state.drawer || confirmKind() || isColorPickerOpen() || ui.sourceDetail);
-}
 function sourceDetailCloseButton() {
   return '<button type="button" class="icon-btn" data-action="close-source-detail" data-focus-key="source-detail-close" aria-label="' + esc(t('sources.detailClose')) + '">' + ICONS.close + '</button>';
 }
@@ -114,10 +109,13 @@ function sourceDetailAppsHtml(detail) {
   if (detail.loading && !detail.entries) {
     body = loadingHtml(t('sources.detailLoadingApps'));
   } else if (detail.error) {
-    body = '<div class="state-box state-error">' + stateIcon('error') +
-      '<h3>' + esc(t('sources.detailAppsFailed')) + '</h3>' +
-      '<p>' + esc(errorText(detail.error)) + '</p>' +
-      '<button type="button" class="btn btn-secondary" data-action="retry-source-detail" data-focus-key="source-detail-retry">' + esc(t('common.retry')) + '</button></div>';
+    body = stateBoxHtml({
+      error: true,
+      icon: 'error',
+      title: t('sources.detailAppsFailed'),
+      body: errorText(detail.error),
+      action: { action: 'retry-source-detail', label: t('common.retry'), attrs: 'data-focus-key="source-detail-retry"' }
+    });
   } else {
     var entries = sortedDetailEntries(detail.entries || []);
     if (!entries.length) {
@@ -223,14 +221,13 @@ function renderSourceDetail() {
     ui.sourceDetail = null;
     layer.hidden = true;
     dialog.innerHTML = '';
-    restoreAppInert();
+    syncAppInert();
     return;
   }
   var previousFocus = captureFocusKey();
   var conflictInfo = buildConflictMap(data.sourceConflicts)[source.id] || null;
   layer.hidden = false;
-  var app = $('app');
-  if (app) app.inert = true;
+  syncAppInert();
   dialog.innerHTML = conflictInfo ? sourceConflictDetailHtml(source, conflictInfo) : sourceSyncDetailHtml(source, detail);
   var targetKey = detail.focusPending ? 'source-detail-close' : previousFocus;
   detail.focusPending = false;
@@ -309,7 +306,7 @@ function closeSourceDetail(options) {
   if (layer) layer.hidden = true;
   var dialog = $('source-detail-dialog');
   if (dialog) dialog.innerHTML = '';
-  restoreAppInert();
+  syncAppInert();
   if (!options || options.restoreFocus !== false) {
     ui.focusSources = 'source-open-' + id;
     renderSources();
@@ -325,25 +322,7 @@ function handleSourceDetailKey(event) {
   if (event.key !== 'Tab') return false;
   var dialog = $('source-detail-dialog');
   if (!dialog) return true;
-  var candidates = dialog.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
-  var focusables = [];
-  for (var i = 0; i < candidates.length; i++) {
-    if (typeof candidates[i].getClientRects === 'function' ? candidates[i].getClientRects().length > 0 : true) focusables.push(candidates[i]);
-  }
-  if (!focusables.length) {
-    event.preventDefault();
-    if (typeof dialog.focus === 'function') dialog.focus();
-    return true;
-  }
-  var first = focusables[0];
-  var last = focusables[focusables.length - 1];
-  var active = document.activeElement;
-  if (event.shiftKey) {
-    if (active === first || !dialog.contains(active)) { event.preventDefault(); last.focus(); }
-  } else if (active === last || !dialog.contains(active)) {
-    event.preventDefault();
-    first.focus();
-  }
+  trapFocus(event, dialog);
   return true;
 }
 
@@ -354,7 +333,7 @@ function sourceCardHtml(s, conflictInfo, interactive) {
   if (s.error) { statusClass = 'pill-danger'; statusText = t('sources.statusFailed'); }
   else if (!s.enabled) { statusClass = 'pill-muted'; statusText = t('sources.statusDisabled'); }
   var refreshBusy = busy === 'refresh';
-  var refreshBtn = '<button type="button" class="btn btn-secondary btn-sm" data-action="source-refresh" data-id="' + esc(s.id) + '" data-focus-key="source-refresh-' + esc(s.id) + '"' + (busy ? ' disabled' : '') + (refreshBusy ? ' aria-busy="true" aria-label="' + esc(t('sources.refreshing')) + '"' + refreshWidthAttr('source-' + s.id) : '') + '>' + (refreshBusy ? ICONS.refresh : esc(t('common.refresh'))) + '</button>';
+  var refreshBtn = refreshButtonHtml({ action: 'source-refresh', dataId: s.id, focusKey: 'source-refresh-' + s.id, disabled: !!busy, busy: refreshBusy, busyLabel: t('sources.refreshing'), widthKey: 'source-' + s.id, label: t('common.refresh') });
   var showToggle = !(s.isChild && s.parentEnabled === false);
   var toggleBtn = showToggle ? '<button type="button" class="btn btn-secondary btn-sm" data-action="source-toggle" data-id="' + esc(s.id) + '" data-focus-key="source-toggle-' + esc(s.id) + '"' + (busy ? ' disabled' : '') + '>' + esc(s.enabled ? t('common.disable') : t('common.enable')) + '</button>' : '';
   var deleteBtn = (s.isChild || s.builtin) ? '' : '<button type="button" class="btn btn-danger-outline btn-sm" data-action="source-delete" data-id="' + esc(s.id) + '" data-focus-key="source-delete-' + esc(s.id) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('common.delete')) + '</button>';
@@ -401,11 +380,16 @@ function sourceGroupHtml(group, list, emptyKey, active, conflictMap) {
 }
 function sourcesNavHtml(active, subscriptions, repositories) {
   function tabButton(section, labelKey, count) {
-    var selected = active === section;
-    return '<button type="button" class="settings-nav-item sources-nav-item" role="tab" id="sources-tab-' + section + '" aria-controls="sources-pane-' + section + '" aria-selected="' + (selected ? 'true' : 'false') + '" tabindex="' + (selected ? '0' : '-1') + '" data-action="set-sources-section" data-sources-tab="' + section + '" data-focus-key="sources-section-' + section + '">' +
-      '<span>' + esc(t(labelKey)) + '</span>' +
-      '<span class="sources-nav-count count-text">' + count + '</span>' +
-    '</button>';
+    return tabButtonHtml({
+      className: 'settings-nav-item sources-nav-item',
+      id: 'sources-tab-' + section,
+      ariaControls: 'sources-pane-' + section,
+      selected: active === section,
+      attrs: 'data-action="set-sources-section" data-sources-tab="' + section + '"',
+      focusKey: 'sources-section-' + section,
+      innerHtml: '<span>' + esc(t(labelKey)) + '</span>' +
+        '<span class="sources-nav-count count-text">' + count + '</span>'
+    });
   }
   return '<nav class="settings-nav sources-nav" id="sources-nav" role="tablist" aria-label="' + esc(t('sources.navLabel')) + '">' +
     tabButton('subscriptions', 'sources.groupSubscriptions', subscriptions.length) +
@@ -470,9 +454,15 @@ function renderSources() {
   var items = data.sources;
   if (!items.length) {
     if (data.sourcesError) {
-      stateEl.innerHTML = '<div class="state-box state-error">' + stateIcon('error') + '<h3>' + esc(t('sources.loadFailedTitle')) + '</h3><p>' + esc(errorText(data.sourcesError)) + '</p><button type="button" class="btn btn-secondary" data-action="retry-sources">' + esc(t('common.retry')) + '</button></div>';
+      stateEl.innerHTML = stateBoxHtml({
+        error: true,
+        icon: 'error',
+        title: t('sources.loadFailedTitle'),
+        body: errorText(data.sourcesError),
+        action: { action: 'retry-sources', label: t('common.retry') }
+      });
     } else {
-      stateEl.innerHTML = '<div class="state-box">' + stateIcon('source') + '<h3>' + esc(t('sources.emptyTitle')) + '</h3><p>' + esc(t('sources.emptyBody')) + '</p></div>';
+      stateEl.innerHTML = stateBoxHtml({ icon: 'source', title: t('sources.emptyTitle'), body: t('sources.emptyBody') });
     }
     stateEl.hidden = false;
     listEl.hidden = true;

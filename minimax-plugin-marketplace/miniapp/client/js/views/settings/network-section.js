@@ -2,28 +2,17 @@
 import { ui, SCHEME_PREFIX } from '../../state.js';
 import { esc } from '../../dom.js';
 import { t, errorText } from '../../i18n/index.js';
-
-function errorHtml(field) {
-  var err = ui.settingsErrors[field];
-  if (!err) return '';
-  return '<p class="settings-error" role="alert">' + esc(errorText(err)) + '</p>';
-}
-function noticeHtml(key) {
-  var notice = ui.settingsNotices[key];
-  if (!notice) return '';
-  return '<p class="settings-notice" role="status">' + esc(t(notice)) + '</p>';
-}
+import { errorHtml, noticeHtml, placeholderHtml, placeholderErrorHtml } from './bits.js';
 
 function networkSectionHtml() {
   var s = ui.settingsData;
   var loading = ui.settingsLoading && !s;
   var body = '';
   if (loading) {
-    body = '<div class="settings-placeholder" role="status"><span class="spinner" aria-hidden="true"></span><span>' + esc(t('settings.loading')) + '</span></div>';
+    body = placeholderHtml(t('settings.loading'));
   } else if (!s) {
     var err = ui.settingsError ? errorText(ui.settingsError) : t('settings.loadFailed');
-    body = '<div class="settings-placeholder settings-placeholder-error" role="alert"><span>' + esc(err) + '</span>' +
-      '<button type="button" class="btn btn-secondary btn-sm" data-action="retry-settings" data-focus-key="retry-settings">' + esc(t('common.retry')) + '</button></div>';
+    body = placeholderErrorHtml(err, 'retry-settings', 'retry-settings');
   } else {
     var proxyBusy = !!ui.settingsBusy.githubProxyUrls;
     var tokenBusy = !!ui.settingsBusy.githubToken;

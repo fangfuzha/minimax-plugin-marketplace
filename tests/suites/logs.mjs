@@ -145,7 +145,7 @@ test('logs API: query validation, filtering and clear audit entry', async () => 
   const started = appLogs.body.entries.find((entry) => entry.message === 'started');
   assert.ok(started, 'server start is logged');
   assert.equal(started.level, 'info');
-  assert.equal(started.meta.version, '1.30.0');
+  assert.equal(started.meta.version, '1.0.0');
 
   const cleared = await api('POST', '/api/logs/clear');
   assert.equal(cleared.status, 200, JSON.stringify(cleared.body));

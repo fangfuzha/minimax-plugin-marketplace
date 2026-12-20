@@ -2,7 +2,7 @@
 
 面向 MiniMax Code（MCode）的第三方插件市场 Mini App：在同一个界面里添加插件源，搜索、浏览、检查并安装来自多个源的 MCode 插件。思路借鉴去中心化应用商店：多市场源、索引与安装包分离、客户端校验后安装、源作者对自己的内容负责。
 
-- pluginId / manifest name：`minimax-plugin-marketplace`；surface：`/marketplace`；作者 fangfuzha；版本 1.30.0。
+- pluginId / manifest name：`minimax-plugin-marketplace`；surface：`/marketplace`；作者 fangfuzha；版本 1.0.0。
 
 ## 核心能力
 

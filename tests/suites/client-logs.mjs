@@ -117,7 +117,7 @@ test('client logs page: tab enter/load, filter, refresh, language rerender, erro
 
     const requests = [];
     let entries = [
-      { ts: '2026-12-17T10:00:00.000Z', level: 'info', category: 'app', message: 'started', meta: { version: '1.30.0', port: 1234 } },
+      { ts: '2026-12-17T10:00:00.000Z', level: 'info', category: 'app', message: 'started', meta: { version: '1.0.0', port: 1234 } },
       { ts: '2026-12-17T10:01:00.000Z', level: 'error', category: 'source', message: '<script>alert(1)</script>', meta: { code: 'refresh-failed' } },
     ];
     let nextHandler = null;

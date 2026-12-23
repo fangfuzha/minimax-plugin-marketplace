@@ -1,5 +1,6 @@
 import { MarketplaceError } from './errors.mjs';
 import { classifyDownloadUrl } from './github.mjs';
+import { validatePermissionsDeclaration } from './index-permissions.mjs';
 import { PLUGIN_NAME_RE, isPlainObject } from './paths.mjs';
 import { isSemver } from './semver.mjs';
 
@@ -34,8 +35,17 @@ function parseOptionalUrlField(obj, key, baseUrl, what, fail) {
   return resolveIndexUrl(value, baseUrl, what, fail);
 }
 
+/** Optional permissions declaration shared by plugin and release entries (strictly validated). */
+function parsePermissionsField(raw, path, fail) {
+  if (raw.permissions === undefined) return null;
+  const result = validatePermissionsDeclaration(raw.permissions);
+  if (!result.ok) throw fail(path + ' 的 permissions 非法: ' + result.message);
+  return result.value;
+}
+
 function parseNewRelease(rawRelease, name, version, baseUrl, fail) {
   if (!isPlainObject(rawRelease)) throw fail('插件 ' + name + ' ' + version + ' 的 release 必须是对象');
+  const permissions = parsePermissionsField(rawRelease, '插件 ' + name + ' ' + version, fail);
   const changelogRaw = parseOptionalStringField(rawRelease, 'changelog', '插件 ' + name + ' ' + version + ' 的 changelog', fail);
   const updatedAtRaw = parseOptionalStringField(rawRelease, 'updated_at', '插件 ' + name + ' ' + version + ' 的 updated_at', fail);
   if (typeof rawRelease.download_url !== 'string' || !rawRelease.download_url.trim()) {
@@ -74,6 +84,7 @@ function parseNewRelease(rawRelease, name, version, baseUrl, fail) {
     changelog: changelogRaw ?? '',
     updatedAt: updatedAtRaw ?? null,
     minAppVersion: null,
+    permissions,
     package: {
       downloadUrl: repo ? repo.url : resolvedDownload,
       sha256,
@@ -143,6 +154,7 @@ function parseNewIndex(raw, baseUrl) {
     const maintainerUrl = parseOptionalUrlField(rawPlugin, 'maintainer_url', baseUrl, '插件 ' + name + ' 的 maintainer_url', fail);
     const distributor = parseOptionalStringField(rawPlugin, 'distributor', '插件 ' + name + ' 的 distributor', fail);
     const distributorUrl = parseOptionalUrlField(rawPlugin, 'distributor_url', baseUrl, '插件 ' + name + ' 的 distributor_url', fail);
+    const permissions = parsePermissionsField(rawPlugin, '插件 ' + name, fail);
     if (!isPlainObject(rawPlugin.releases) || Object.keys(rawPlugin.releases).length === 0) {
       throw fail('插件 ' + name + ' 的 releases 必填且不能为空');
     }
@@ -166,6 +178,7 @@ function parseNewIndex(raw, baseUrl) {
       maintainerUrl,
       distributor: distributor ?? null,
       distributorUrl,
+      permissions,
       releases,
     };
   }
@@ -222,6 +235,7 @@ function parseLegacyIndex(raw, baseUrl) {
       }
       darkIconUrl = resolveIndexUrl(rawPlugin.darkIconUrl, baseUrl, '插件 ' + name + ' 的 darkIconUrl', fail);
     }
+    const permissions = parsePermissionsField(rawPlugin, '插件 ' + name, fail);
     for (const key of ['homepage', 'repoUrl', 'maintainer', 'distributor']) {
       if (rawPlugin[key] !== undefined && typeof rawPlugin[key] !== 'string') {
         throw fail('插件 ' + name + ' 的 ' + key + ' 必须是字符串');
@@ -242,6 +256,7 @@ function parseLegacyIndex(raw, baseUrl) {
       if (rawRelease.minAppVersion !== undefined && (typeof rawRelease.minAppVersion !== 'string' || !isSemver(rawRelease.minAppVersion))) {
         throw fail('插件 ' + name + ' ' + version + ' 的 minAppVersion 必须是 SemVer 字符串');
       }
+      const permissions = parsePermissionsField(rawRelease, '插件 ' + name + ' ' + version, fail);
       if (!isPlainObject(rawRelease.package)) throw fail('插件 ' + name + ' ' + version + ' 缺少 package 对象');
       const pkg = rawRelease.package;
       if (typeof pkg.downloadUrl !== 'string' || !pkg.downloadUrl.trim()) {
@@ -267,6 +282,7 @@ function parseLegacyIndex(raw, baseUrl) {
         changelog: rawRelease.changelog ?? '',
         updatedAt: rawRelease.updatedAt ?? null,
         minAppVersion: rawRelease.minAppVersion ?? null,
+        permissions,
         package: {
           downloadUrl: repo ? repo.url : downloadUrl,
           sha256: pkg.sha256.toLowerCase(),
@@ -295,6 +311,7 @@ function parseLegacyIndex(raw, baseUrl) {
       maintainerUrl: null,
       distributor: rawPlugin.distributor ?? null,
       distributorUrl: null,
+      permissions,
       releases,
     };
   }

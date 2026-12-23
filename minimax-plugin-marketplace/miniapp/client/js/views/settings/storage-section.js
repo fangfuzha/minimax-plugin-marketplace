@@ -3,8 +3,10 @@ import { ui, CLEARABLE_STORAGE_TARGETS, formatBytes } from '../../state.js';
 import { esc } from '../../dom.js';
 import { t, errorText } from '../../i18n/index.js';
 import { refreshButtonHtml } from '../../refresh-button.js';
+import { pickerHtml } from '../../picker.js';
 import { errorHtml, noticeHtml, switchHtml, statusHtml, placeholderHtml, placeholderErrorHtml } from './bits.js';
 
+var MAX_BACKUP_OPTIONS = [1, 3, 5, 10, 20];
 var TARGET_KEYS = {
   data: 'settings.storage.target.data',
   downloads: 'settings.storage.target.downloads',
@@ -71,6 +73,34 @@ function storageDirsHtml(storage) {
   }).join('');
 }
 
+function maxBackupsRowHtml(s) {
+  var raw = s ? s.maxBackupsPerPlugin : undefined;
+  var current = typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 20 ? raw : 5;
+  var values = MAX_BACKUP_OPTIONS.slice();
+  if (values.indexOf(current) === -1) {
+    values.push(current);
+    values.sort(function (a, b) { return a - b; });
+  }
+  var options = values.map(function (value) {
+    return { value: String(value), label: t('settings.storage.maxBackupsValue', { count: value }) };
+  });
+  return '<div class="settings-row settings-row-stack">' +
+    '<label class="settings-label" id="settings-max-backups-label">' + esc(t('settings.storage.maxBackupsLabel')) + '</label>' +
+    pickerHtml({
+      id: 'settings-max-backups',
+      options: options,
+      value: String(current),
+      open: ui.openPicker === 'settings-max-backups',
+      ariaLabelledBy: 'settings-max-backups-label',
+      focusKey: 'settings-max-backups',
+      disabled: !!ui.settingsBusy.maxBackups,
+      rootClass: 'settings-picker',
+      rootAttrs: 'data-setting-picker="maxBackups"'
+    }) +
+    errorHtml('maxBackups') +
+  '</div>';
+}
+
 function storageSectionHtml() {
   var storage = ui.settingsStorage;
   var s = ui.settingsData;
@@ -85,7 +115,8 @@ function storageSectionHtml() {
         switchHtml('autoCleanDownloads', autoCleanChecked, 'settings-auto-clean-label', autoCleanDisabled) +
       '</div>' +
       errorHtml('autoCleanDownloads') +
-      '<div class="settings-divider" aria-hidden="true"></div>';
+      '<div class="settings-divider" aria-hidden="true"></div>' +
+      maxBackupsRowHtml(s);
   }
   var body = '';
   if (loading) {

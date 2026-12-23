@@ -84,6 +84,8 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
       autoUpdateInstalled: true,
       selfUpdateEnabled: false,
       selfUpdateUrl: repoUrl,
+      maxBackupsPerPlugin: 5,
+      downloadMethod: 'auto',
     };
     let syncSummary = { lastSyncAt: null, lastResult: null, running: false };
     let storageDirs = [
@@ -103,7 +105,7 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
       const method = init && init.method ? init.method : 'GET';
       const body = init && init.body ? JSON.parse(init.body) : undefined;
       if (url === '/api/settings' && method === 'GET') {
-        return jsonResponse(200, { ok: true, settings: serverSettings, sync: syncSummary });
+        return jsonResponse(200, { ok: true, settings: serverSettings, sync: syncSummary, sourceRevision: 'rev-1' });
       }
       if (url === '/api/settings' && method === 'POST') {
         if (body.githubProxyUrls !== undefined) {
@@ -132,6 +134,13 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
         if (body.autoSyncIntervalMinutes !== undefined) serverSettings = { ...serverSettings, autoSyncIntervalMinutes: body.autoSyncIntervalMinutes };
         if (body.autoUpdateInstalled !== undefined) serverSettings = { ...serverSettings, autoUpdateInstalled: body.autoUpdateInstalled };
         if (body.selfUpdateEnabled !== undefined) serverSettings = { ...serverSettings, selfUpdateEnabled: body.selfUpdateEnabled };
+        if (body.maxBackupsPerPlugin !== undefined) serverSettings = { ...serverSettings, maxBackupsPerPlugin: body.maxBackupsPerPlugin };
+        if (body.downloadMethod !== undefined) {
+          if (!['auto', 'http', 'git', 'gh'].includes(body.downloadMethod)) {
+            return jsonResponse(400, { ok: false, error: { code: 'invalid-settings', message: 'downloadMethod 非法' } });
+          }
+          serverSettings = { ...serverSettings, downloadMethod: body.downloadMethod };
+        }
         return jsonResponse(200, { ok: true, settings: serverSettings, sync: syncSummary });
       }
       if (url === '/api/storage' && method === 'GET') {
@@ -150,7 +159,7 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
           ok: true,
           name: 'minimax-plugin-marketplace',
           displayName: '插件市场',
-          version: '1.3.1',
+          version: '1.4.0',
           description: '第三方插件市场：添加多个市场源，浏览、校验并安装插件包。',
           repoUrl,
         });
@@ -189,7 +198,7 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
     await actions.loadSettingsBundle();
     assert.equal(ui.settingsData.githubTokenConfigured, false);
     assert.equal(ui.settingsStorage.dirs.length, 8);
-    assert.equal(ui.settingsAbout.version, '1.3.1');
+    assert.equal(ui.settingsAbout.version, '1.4.0');
     assert.ok(renders > 0, 'settings rerendered during load');
     assert.ok(network.networkSectionHtml().includes('data-settings-section="network"') && network.networkSectionHtml().includes('GitHub Token'));
     const syncPickerHtml = sync.syncSectionHtml();
@@ -242,6 +251,32 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
     assert.equal(ui.settingsData.githubTokenConfigured, false);
     assert.equal(ui.settingsNotices.token, 'settings.network.tokenCleared');
     assert.ok(network.networkSectionHtml().includes('disabled'), 'clear token disabled when not configured');
+
+    // Download method picker: auto by default, saved immediately, inline error on failure.
+    const networkHtml = network.networkSectionHtml();
+    assert.ok(
+      networkHtml.includes('data-setting-picker="downloadMethod"') &&
+        networkHtml.includes('id="settings-download-method"') &&
+        networkHtml.includes('id="settings-download-method-menu"'),
+      'download method picker rendered',
+    );
+    assert.ok(networkHtml.includes('data-value="auto"') && networkHtml.includes('aria-selected="true"'), 'auto selected by default');
+    assert.ok(networkHtml.includes('data-value="gh"') && networkHtml.includes('GitHub CLI（gh）'), 'gh option rendered');
+    assert.equal(networkHtml.includes('<select'), false, 'download method is a custom picker');
+    await actions.setDownloadMethod('git');
+    assert.equal(ui.settingsData.downloadMethod, 'git');
+    assert.equal(ui.settingsNotices.network, 'settings.saved');
+    const savedDownloadMethod = requests.filter((r) => r.url === '/api/settings' && r.body && r.body.downloadMethod !== undefined).pop();
+    assert.equal(savedDownloadMethod.body.downloadMethod, 'git');
+    await actions.setDownloadMethod('gh');
+    assert.equal(ui.settingsData.downloadMethod, 'gh');
+    const savedGhDownloadMethod = requests.filter((r) => r.url === '/api/settings' && r.body && r.body.downloadMethod !== undefined).pop();
+    assert.equal(savedGhDownloadMethod.body.downloadMethod, 'gh');
+    nextHandler = () => jsonResponse(400, { ok: false, error: { code: 'invalid-settings', message: 'downloadMethod 非法' } });
+    await actions.setDownloadMethod('http');
+    assert.equal(ui.settingsErrors.downloadMethod.code, 'invalid-settings');
+    assert.ok(network.networkSectionHtml().includes(i18n.t('errors.invalid-settings')), 'localized download method error rendered');
+    assert.equal(network.networkSectionHtml().includes('settings-download-method-hint'), false, 'no explanatory hint');
 
     // Settings partial updates.
     await actions.setSyncInterval(30);

@@ -102,7 +102,7 @@ test('github network plans: proxy rewriting, token scoping and host detection', 
     assert.equal(hasAuthorizationHeader(defaultPlans[0].headers), false, 'default proxy never carries token');
     assert.equal(defaultPlans[1].viaProxy, false, url);
     assert.equal(defaultPlans[1].url, url);
-    assert.equal(authorizationHeader(defaultPlans[1].headers), 'Bearer secret-token');
+    assert.equal(hasAuthorizationHeader(defaultPlans[1].headers), false, 'token is only sent to api.github.com: ' + url);
   }
   const defaultNonGithub = buildFetchPlans('https://example.test/index.json', { settings: defaultSnapshot });
   assert.equal(defaultNonGithub.length, 1);
@@ -119,7 +119,11 @@ test('github network plans: proxy rewriting, token scoping and host detection', 
     assert.equal(hasAuthorizationHeader(plans[0].headers), false, 'proxy request never carries token');
     assert.equal(plans[1].viaProxy, false);
     assert.equal(plans[1].url, url);
-    assert.equal(authorizationHeader(plans[1].headers), 'Bearer secret-token');
+    assert.equal(
+      authorizationHeader(plans[1].headers),
+      host === 'api.github.com' ? 'Bearer secret-token' : undefined,
+      'token is scoped to api.github.com: ' + host,
+    );
     assert.ok(String(plans[1].headers['user-agent']).startsWith('minimax-plugin-marketplace'));
   }
 
@@ -135,7 +139,10 @@ test('github network plans: proxy rewriting, token scoping and host detection', 
 
   const directWithToken = buildFetchPlans('https://github.com/o/r', { settings: { githubToken: 'tok' } });
   assert.equal(directWithToken.length, 1);
-  assert.equal(authorizationHeader(directWithToken[0].headers), 'Bearer tok');
+  assert.equal(hasAuthorizationHeader(directWithToken[0].headers), false, 'github.com never receives the token');
+  const apiWithToken = buildFetchPlans('https://api.github.com/repos/o/r/commits/HEAD', { settings: { githubToken: 'tok' } });
+  assert.equal(apiWithToken.length, 1);
+  assert.equal(authorizationHeader(apiWithToken[0].headers), 'Bearer tok', 'api.github.com receives the token');
 
   // Multiple proxies are tried in configured order (deduped) before the direct plan.
   const multiSettings = {
@@ -155,7 +162,7 @@ test('github network plans: proxy rewriting, token scoping and host detection', 
   assert.equal(hasAuthorizationHeader(multi[0].headers), false, 'first proxy never carries token');
   assert.equal(hasAuthorizationHeader(multi[1].headers), false, 'second proxy never carries token');
   assert.equal(multi[2].viaProxy, false);
-  assert.equal(authorizationHeader(multi[2].headers), 'Bearer secret-token');
+  assert.equal(hasAuthorizationHeader(multi[2].headers), false, 'raw direct fallback never carries the token');
   const multiNonGithub = buildFetchPlans('https://example.test/index.json', { settings: multiSettings });
   assert.equal(multiNonGithub.length, 1);
   assert.equal(multiNonGithub[0].viaProxy, false);
@@ -166,7 +173,7 @@ test('github network plans: proxy rewriting, token scoping and host detection', 
   assert.equal(legacy.length, 2);
   assert.equal(legacy[0].url, 'https://legacy.example.test/https://github.com/o/r');
   assert.equal(hasAuthorizationHeader(legacy[0].headers), false);
-  assert.equal(authorizationHeader(legacy[1].headers), 'Bearer tok');
+  assert.equal(hasAuthorizationHeader(legacy[1].headers), false, 'github.com direct plan has no token');
   const emptyArrayLegacy = buildFetchPlans('https://github.com/o/r', { settings: { githubProxyUrls: [], githubProxyUrl: 'https://legacy.example.test/' } });
   assert.equal(emptyArrayLegacy.length, 2, 'empty array falls back to legacy proxy field');
   assert.equal(emptyArrayLegacy[0].viaProxy, true);
@@ -245,7 +252,7 @@ test('github network fetch: proxy rewrite, fallback, token headers and download'
     assert.notEqual(firstDirect.searchParams.get('_'), firstProxy.params.get('_'));
     assert.equal(headerValue(directRequests[0].headers, 'cache-control'), 'no-cache');
     assert.equal(headerValue(directRequests[0].headers, 'pragma'), 'no-cache');
-    assert.equal(authorizationHeader(directRequests[0].headers), 'Bearer proxy-secret-token');
+    assert.equal(hasAuthorizationHeader(directRequests[0].headers), false, 'raw direct request never carries the token');
     const secondProxy = proxyTarget(proxy.requests[1].url);
     assert.equal(secondProxy.href, target);
     assert.ok(secondProxy.params.get('_'));
@@ -260,12 +267,12 @@ test('github network fetch: proxy rewrite, fallback, token headers and download'
     const netFallback = await fetchText(target, { settings: { githubProxyUrls: [deadProxyBase], githubToken: 'net-secret' } });
     assert.equal(netFallback.text, proxyPayload);
     assert.equal(directRequests.length, 2);
-    assert.equal(authorizationHeader(directRequests[1].headers), 'Bearer net-secret');
+    assert.equal(hasAuthorizationHeader(directRequests[1].headers), false);
 
     // 4) Direct GitHub request with token / without token.
     const directWithToken = await fetchText(target, { settings: { githubToken: 'direct-secret' } });
     assert.equal(directWithToken.text, proxyPayload);
-    assert.equal(authorizationHeader(directRequests[2].headers), 'Bearer direct-secret');
+    assert.equal(hasAuthorizationHeader(directRequests[2].headers), false, 'raw host never receives the token');
     assert.ok(String(directRequests[2].headers['user-agent']).startsWith('minimax-plugin-marketplace'));
     const directNoToken = await fetchText(target, { settings: {} });
     assert.equal(directNoToken.text, proxyPayload);
@@ -314,7 +321,7 @@ test('github network fetch: proxy rewrite, fallback, token headers and download'
     assert.ok(downloaded.size > 0);
     const codeloadReq = directRequests.find((item) => item.url.includes('codeload.github.com/net-test/'));
     assert.ok(codeloadReq);
-    assert.equal(authorizationHeader(codeloadReq.headers), 'Bearer download-secret-token');
+    assert.equal(hasAuthorizationHeader(codeloadReq.headers), false, 'codeload never receives the token');
 
     proxyMode = 'zip';
     const proxyReqCountBefore = proxy.requests.length;
@@ -414,7 +421,7 @@ test('github network fetch: multiple proxies are tried in order before direct fa
     assert.equal(hasAuthorizationHeader(p1.requests[1].headers), false);
     assert.equal(hasAuthorizationHeader(p2.requests[2].headers), false);
     assert.equal(directRequests.length, 1);
-    assert.equal(authorizationHeader(directRequests[0].headers), 'Bearer multi-secret-token');
+    assert.equal(hasAuthorizationHeader(directRequests[0].headers), false, 'raw fallback never carries the token');
 
     // 4) Non-fallback status (404) stops without trying later proxies or direct.
     p1Mode = '404';
@@ -591,7 +598,7 @@ test('github network: server settings drive proxy and token dynamically', async 
     assert.equal(deadProxy.requests.length, 2, 'no first-proxy request after disabling proxies');
     assert.equal(proxy.requests.length, 2, 'no proxy request after disabling proxy');
     assert.equal(directRequests.length, 1);
-    assert.equal(authorizationHeader(directRequests[0].headers), 'Bearer stored-secret-token');
+    assert.equal(hasAuthorizationHeader(directRequests[0].headers), false, 'raw host never receives the stored token');
     const directRefreshUrl = new URL(directRequests[0].url);
     assert.equal(directRefreshUrl.origin + directRefreshUrl.pathname, expectedRaw);
     assert.ok(directRefreshUrl.searchParams.get('_'), 'single source refresh keeps cache-busting query');

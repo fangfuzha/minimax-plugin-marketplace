@@ -1,6 +1,6 @@
 // Settings data loading and server actions (settings, sync, self-update, storage, about).
 import { ui, hooks, lockRefreshWidth, clearRefreshWidth } from '../../state.js';
-import { apiFetch, toErrorInfo } from '../../api.js';
+import { apiFetch, toErrorInfo, validateSettingsResponse } from '../../api.js';
 import { errorText } from '../../i18n/index.js';
 import { renderUpdateIndicators } from '../../update-indicator.js';
 
@@ -76,8 +76,9 @@ async function refreshSettings() {
   try {
     var payload = await apiFetch('/api/settings');
     if (mySeq !== seq.settings) return false;
-    ui.settingsData = payload && payload.settings ? payload.settings : null;
-    ui.settingsSync = payload && payload.sync ? payload.sync : null;
+    var validated = validateSettingsResponse(payload);
+    ui.settingsData = validated.settings;
+    ui.settingsSync = validated.sync;
     ui.settingsError = null;
     return true;
   } catch (err) {
@@ -256,6 +257,30 @@ function setSyncInterval(value) {
     field: 'syncInterval',
     busyKey: 'syncInterval',
     onSuccess: function () { ui.settingsNotices.sync = 'settings.saved'; }
+  });
+}
+
+function setMaxBackups(value) {
+  if (!ui.settingsData || ui.settingsBusy.maxBackups) return Promise.resolve(false);
+  var count = Number(value);
+  if (!isFinite(count) || Math.floor(count) !== count || count < 1) return Promise.resolve(false);
+  if (ui.settingsData.maxBackupsPerPlugin === count) return Promise.resolve(true);
+  return saveSettings({ maxBackupsPerPlugin: count }, {
+    field: 'maxBackups',
+    busyKey: 'maxBackups',
+    onSuccess: function () { ui.settingsNotices.storage = 'settings.saved'; }
+  });
+}
+
+function setDownloadMethod(value) {
+  if (!ui.settingsData || ui.settingsBusy.downloadMethod) return Promise.resolve(false);
+  var method = String(value);
+  if (method !== 'auto' && method !== 'http' && method !== 'git' && method !== 'gh') return Promise.resolve(false);
+  if (ui.settingsData.downloadMethod === method) return Promise.resolve(true);
+  return saveSettings({ downloadMethod: method }, {
+    field: 'downloadMethod',
+    busyKey: 'downloadMethod',
+    onSuccess: function () { ui.settingsNotices.network = 'settings.saved'; }
   });
 }
 
@@ -486,6 +511,8 @@ export {
   commitGithubToken,
   clearGithubToken,
   setSyncInterval,
+  setMaxBackups,
+  setDownloadMethod,
   toggleSettingBoolean,
   runSyncNow,
   refreshMarketUpdateStatus,

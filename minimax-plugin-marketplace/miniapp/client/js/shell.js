@@ -3,12 +3,13 @@ import { $ } from './dom.js';
 import { t, errVar } from './i18n/index.js';
 import { apiFetch, unwrap } from './api.js';
 import { renderOfflineBanner, renderStatus, setStatus } from './feedback.js';
-import { loadCatalog, renderCategoryOptions, renderSourceOptions, renderMarket } from './views/market.js';
+import { loadCatalog, renderCategoryOptions, renderSourceOptions, renderPermissionOptions, renderMarket } from './views/market.js';
 import { loadInstalled, renderInstalled } from './views/installed.js';
+import { loadBackups, renderBackups } from './views/backups.js';
 import { loadSources, renderSources, updateAddButton, setAddError } from './views/sources.js';
 import { renderDrawer } from './views/drawer.js';
 import { renderSettings, enterSettings } from './views/settings.js';
-import { renderLogs, enterLogs, cancelLogsSearch } from './views/logs.js';
+import { renderLogs, enterLogs, cancelLogsSearch, clearLogsCopyTimers } from './views/logs.js';
 import { renderConfirmDialog } from './dialogs.js';
 import { renderUpdateIndicators } from './update-indicator.js';
 import { closePicker, positionPickerMenu } from './picker.js';
@@ -34,6 +35,7 @@ function renderTabs() {
 function updateRefreshButton() {
   var specs = [
     { tab: 'installed', btn: 'installed-refresh-btn', label: 'installed-refresh-label' },
+    { tab: 'backups', btn: 'backups-refresh-btn', label: 'backups-refresh-label' },
     { tab: 'sources', btn: 'sources-refresh-btn', label: 'sources-refresh-label' }
   ];
   specs.forEach(function (spec) {
@@ -76,12 +78,16 @@ function switchTab(tab) {
   var fromLogs = state.tab === 'logs' && tab !== 'logs';
   var fromSettings = state.tab === 'settings';
   state.tab = tab;
-  if (fromLogs) cancelLogsSearch();
+  if (fromLogs) {
+    cancelLogsSearch();
+    clearLogsCopyTimers();
+  }
   renderTabs();
   updateRefreshButton();
   saveViewNow();
   if (tab === 'market') loadCatalog();
   else if (tab === 'installed') loadInstalled();
+  else if (tab === 'backups') loadBackups();
   else if (tab === 'sources') loadSources();
   else if (tab === 'logs') enterLogs();
   else if (tab === 'settings') {
@@ -129,6 +135,9 @@ async function refreshCurrent() {
     if (tab === 'installed') {
       var ok = await loadInstalled();
       if (ok) setStatus('status.updatedInstalled', {}, 'success');
+    } else if (tab === 'backups') {
+      var okBackups = await loadBackups();
+      if (okBackups) setStatus('status.updatedBackups', {}, 'success');
     } else if (tab === 'sources') {
       await reloadAllSources();
     }
@@ -143,9 +152,11 @@ function rerenderAll() {
   updateRefreshButton();
   updateAddButton();
   renderCategoryOptions();
+  renderPermissionOptions();
   if (renderSourceOptions()) loadCatalog();
   renderMarket();
   renderInstalled();
+  renderBackups();
   renderSources();
   renderOfflineBanner();
   renderStatus();

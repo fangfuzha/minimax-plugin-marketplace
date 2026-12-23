@@ -38,6 +38,7 @@ export const state = {
   pluginRoot: null,
   dataDir: null,
   pluginsDir: null,
+  pluginDataRoot: null,
   httpBase: null,
   marketplaceBase: null,
   marketplaceServer: null,
@@ -78,6 +79,30 @@ export async function api(method, path, body) {
   return { status: response.status, body: parsed, headers: response.headers };
 }
 
+export async function previewInstall(sourceId, name, version) {
+  return api('POST', '/api/install/preview', { sourceId, name, version });
+}
+
+export async function installDirect(sourceId, name, version, { confirm = name } = {}) {
+  const preview = await previewInstall(sourceId, name, version);
+  if (preview.status !== 200) return preview;
+  const applied = await api('POST', '/api/install', {
+    previewToken: preview.body.previewToken,
+    confirm,
+    mode: 'direct',
+  });
+  applied.preview = preview;
+  return applied;
+}
+
+export async function updateDirect(name) {
+  const preview = await api('POST', '/api/update/preview', { name });
+  if (preview.status !== 200 || preview.body.upToDate) return preview;
+  const applied = await api('POST', '/api/update', { name, previewToken: preview.body.previewToken });
+  applied.preview = preview;
+  return applied;
+}
+
 export async function apiRaw(method, path) {
   const response = await fetch(state.marketplaceBase + path, { method, headers: requestHeadersFor(method) });
   return { status: response.status, text: await response.text(), headers: response.headers };
@@ -100,10 +125,12 @@ export async function setupFixture() {
   const pluginRoot = join(tempRoot, 'plugin-root');
   const dataDir = join(tempRoot, 'data');
   const pluginsDir = join(tempRoot, 'plugins');
+  const pluginDataRoot = join(tempRoot, 'v2', 'plugin-data');
   state.tempRoot = tempRoot;
   state.pluginRoot = pluginRoot;
   state.dataDir = dataDir;
   state.pluginsDir = pluginsDir;
+  state.pluginDataRoot = pluginDataRoot;
 
   await mkdir(join(pluginRoot, 'miniapp', 'client', 'nested'), { recursive: true });
   await mkdir(join(pluginRoot, 'miniapp', 'client', 'css'), { recursive: true });
@@ -574,6 +601,23 @@ export async function setupFixture() {
     openDirectory: async (dirPath) => {
       state.openedDirs.push(dirPath);
       return state.openerResult;
+    },
+    // 夹具绝不调用真实 git 网络：默认「git 不可用」，使 auto 下载全部走 HTTP fixture。
+    gitDownloader: {
+      available: async () => false,
+      download: async () => {
+        throw new Error('git downloader is not used by the shared fixture');
+      },
+    },
+    // 夹具绝不调用真实 gh：默认「未安装」，需要 gh 的测试自行注入。
+    ghDownloader: {
+      status: async () => ({ installed: false, authenticated: false, available: false }),
+      downloadRepo: async () => {
+        throw new Error('gh downloader is not used by the shared fixture');
+      },
+      downloadReleaseAsset: async () => {
+        throw new Error('gh downloader is not used by the shared fixture');
+      },
     },
   });
   state.marketplaceServer = started;

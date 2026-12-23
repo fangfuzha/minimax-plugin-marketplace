@@ -73,12 +73,10 @@ test('subscription source id is isolated from catalog, detail, readme, inspect a
     assert.equal(inspect.body.error.code, 'source-not-found');
 
     const installName = 'isolation-install-plugin';
-    const install = await api('POST', '/api/install', {
+    const install = await api('POST', '/api/install/preview', {
       sourceId: listId,
       name: installName,
       version: '1.0.0',
-      mode: 'direct',
-      confirm: installName,
     });
     assert.equal(install.status, 404, JSON.stringify(install.body));
     assert.equal(install.body.error.code, 'source-not-found');
@@ -117,7 +115,7 @@ test('installed scan and update do not consume a subscription source index', asy
 
       const markerPath = join(pluginsDir, name, MARKER_FILENAME);
       const before = await readFile(markerPath, 'utf8');
-      const update = await api('POST', '/api/update', { name });
+      const update = await api('POST', '/api/update/preview', { name });
       assert.equal(update.status, 409, JSON.stringify(update.body));
       assert.equal(update.body.error.code, 'source-unavailable');
       assert.equal(await readFile(markerPath, 'utf8'), before, 'marker is not rewritten');

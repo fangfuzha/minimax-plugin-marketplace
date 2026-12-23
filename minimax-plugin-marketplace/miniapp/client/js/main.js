@@ -4,16 +4,18 @@ import { applyLanguage, effectiveLang, loadLangMode, setLangMode } from './i18n/
 import { loadAccent, loadAppearance, applyAppearance, loadBackground, loadForeground, loadForegroundColor, watchSystemTheme, setupHostUi } from './theme.js';
 import { setStatus, renderOfflineBanner, clearFailure } from './feedback.js';
 import { renderTabs, updateRefreshButton, switchTab, focusSourceInput, refreshCurrent, rerenderAll } from './shell.js';
-import { loadCatalog, clearFilters, applyCategoryFilter, applySourceFilter } from './views/market.js';
-import { loadInstalled, renderInstalled, revealPlugin, updatePlugin, uninstallPlugin } from './views/installed.js';
+import { loadCatalog, clearFilters, applyCategoryFilter, applySourceFilter, applyPermissionFilter } from './views/market.js';
+import { loadInstalled, renderInstalled, revealPlugin, updatePlugin, applyUpdatePreview, uninstallPlugin, dismissPendingActions } from './views/installed.js';
+import { loadBackups, renderBackups, requestRestoreBackup, requestDeleteBackup, restoreBackup, deleteBackup } from './views/backups.js';
 import { loadSources, renderSources, setSourcesSection, refreshSource, toggleSource, deleteSource, setAddError, handleAddSource, openSourceDetail, closeSourceDetail, retrySourceDetail, handleSourceDetailKey } from './views/sources.js';
-import { openDrawer, closeDrawer, updateDirectControls, runInspect, runInstall, setDrawerTab, selectVersion, openDetailUrl, openInbox, retryReadme } from './views/drawer.js';
+import { openDrawer, closeDrawer, renderDrawer, setDirectConfirm, runInspect, runInstall, applyInstallPreview, setDrawerTab, selectVersion, openDetailUrl, openInbox, retryReadme } from './views/drawer.js';
 import { enterSettings, renderSettings, setSettingsSection, activateAccentOption, activateForegroundOption, activateAppearanceOption, handleSettingsRadioKey } from './views/settings.js';
-import { enterLogs, renderLogs, refreshLogs, retryLogs, setLogsLevel, requestClearLogs, clearLogs, applyLogsCategory, loadMoreLogs, handleLogsSearchInput } from './views/logs.js';
+import { enterLogs, renderLogs, refreshLogs, retryLogs, setLogsLevel, requestClearLogs, clearLogs, applyLogsCategory, loadMoreLogs, handleLogsSearchInput, copyLogEntry } from './views/logs.js';
 import { confirmKind, renderConfirmDialog, cancelConfirm, acceptConfirm } from './dialogs.js';
 import { cancelColorPicker, confirmColorPicker, isColorPickerOpen, handleColorPickerKey } from './color-picker.js';
 import { togglePicker, closePicker, handlePickerKey, focusPickerTrigger, positionPickerMenu } from './picker.js';
-import { commitSettingInput, rememberSettingDraft, setSyncInterval, toggleSettingBoolean, clearGithubToken, runSyncNow, runSelfUpdateCheck, runSelfUpdateApply, refreshMarketUpdateStatus, refreshSettings, refreshStorage, refreshAbout, clearStorageTarget, openStorageTarget, openRepo, openSelfUpdateUrl } from './views/settings/actions.js';
+import { initCustomScrollbars } from './scrollbar.js';
+import { commitSettingInput, rememberSettingDraft, setSyncInterval, setMaxBackups, setDownloadMethod, toggleSettingBoolean, clearGithubToken, runSyncNow, runSelfUpdateCheck, runSelfUpdateApply, refreshMarketUpdateStatus, refreshSettings, refreshStorage, refreshAbout, clearStorageTarget, openStorageTarget, openRepo, openSelfUpdateUrl } from './views/settings/actions.js';
 
 hooks.rerenderAll = rerenderAll;
 hooks.renderSettings = renderSettings;
@@ -24,6 +26,13 @@ hooks.deleteSource = deleteSource;
 hooks.renderInstalled = renderInstalled;
 hooks.renderSources = renderSources;
 hooks.clearStorageTarget = clearStorageTarget;
+hooks.renderDrawer = renderDrawer;
+hooks.renderBackups = renderBackups;
+hooks.refreshBackups = loadBackups;
+hooks.applyInstallPreview = applyInstallPreview;
+hooks.applyUpdatePreview = applyUpdatePreview;
+hooks.restoreBackup = restoreBackup;
+hooks.deleteBackup = deleteBackup;
 hooks.refreshAfterSync = function () {
   return Promise.all([loadSources(), loadInstalled(), loadCatalog()]);
 };
@@ -48,11 +57,22 @@ document.addEventListener('click', function (event) {
     closePicker(false);
     if (pickedId === 'market-category') applyCategoryFilter(pickedValue);
     else if (pickedId === 'market-source') applySourceFilter(pickedValue);
+    else if (pickedId === 'market-permission') applyPermissionFilter(pickedValue);
     else if (pickedId === 'logs-category') { applyLogsCategory(pickedValue); }
     else if (pickedId === 'settings-sync-interval') {
       ui.focusSettings = 'settings-interval';
       setSyncInterval(pickedValue);
       focusPickerTrigger('settings-sync-interval');
+    }
+    else if (pickedId === 'settings-max-backups') {
+      ui.focusSettings = 'settings-max-backups';
+      setMaxBackups(pickedValue);
+      focusPickerTrigger('settings-max-backups');
+    }
+    else if (pickedId === 'settings-download-method') {
+      ui.focusSettings = 'settings-download-method';
+      setDownloadMethod(pickedValue);
+      focusPickerTrigger('settings-download-method');
     }
     else if (pickedId === 'version-select') { selectVersion(pickedValue); }
   }
@@ -76,15 +96,27 @@ document.addEventListener('click', function (event) {
   }
   else if (action === 'confirm-cancel') { cancelConfirm(); }
   else if (action === 'confirm-accept') { acceptConfirm(); }
+  else if (action === 'toggle-uninstall-delete-data') {
+    if (ui.pendingUninstallName && !(ui.uninstallBusy || ui.updateBusy)) {
+      ui.uninstallDeleteData = !ui.uninstallDeleteData;
+      ui.focusConfirm = 'uninstall-delete-data';
+      renderConfirmDialog();
+    }
+  }
   else if (action === 'reveal-plugin') { revealPlugin(target.getAttribute('data-name')); }
   else if (action === 'update-plugin') { updatePlugin(target.getAttribute('data-name')); }
   else if (action === 'uninstall-request') {
     ui.pendingUninstallName = target.getAttribute('data-name');
+    ui.uninstallDeleteData = false;
     ui.focusConfirm = 'confirm-cancel';
     renderInstalled();
     renderConfirmDialog();
   }
   else if (action === 'retry-installed') { loadInstalled(); }
+  else if (action === 'retry-backups') { loadBackups(); }
+  else if (action === 'backup-restore-request') { requestRestoreBackup(target.getAttribute('data-plugin-id'), target.getAttribute('data-backup-id')); }
+  else if (action === 'backup-delete-request') { requestDeleteBackup(target.getAttribute('data-plugin-id'), target.getAttribute('data-backup-id')); }
+  else if (action === 'dismiss-pending-actions') { dismissPendingActions(); }
   else if (action === 'retry-sources') { loadSources(); }
   else if (action === 'set-sources-section') { setSourcesSection(target.getAttribute('data-sources-tab')); }
   else if (action === 'open-source-detail') { openSourceDetail(target.getAttribute('data-id')); }
@@ -95,6 +127,7 @@ document.addEventListener('click', function (event) {
   else if (action === 'logs-clear') { requestClearLogs(); }
   else if (action === 'logs-filter') { setLogsLevel(target.getAttribute('data-logs-level') || ''); }
   else if (action === 'logs-load-more') { loadMoreLogs(target); }
+  else if (action === 'logs-copy') { copyLogEntry(target.getAttribute('data-log-index'), target); }
   else if (action === 'set-settings-section') { setSettingsSection(target.getAttribute('data-settings-tab')); }
   else if (action === 'set-accent') { activateAccentOption(target, { openPicker: true }); }
   else if (action === 'set-foreground') { activateForegroundOption(target.getAttribute('data-foreground-mode'), { openPicker: true }); }
@@ -144,7 +177,7 @@ function updateTablistOrientation() {
 $('tablist').addEventListener('keydown', function (event) {
   var keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
   if (keys.indexOf(event.key) === -1) return;
-  var order = ['market', 'installed', 'sources', 'logs', 'settings'];
+  var order = ['market', 'installed', 'backups', 'sources', 'logs', 'settings'];
   var idx = nextNavIndex(event.key, order.indexOf(state.tab), order.length);
   if (idx === -1) return;
   event.preventDefault();
@@ -258,8 +291,7 @@ $('drawer').addEventListener('input', function (event) {
   if (event.target && event.target.id === 'direct-confirm') {
     var d = state.drawer;
     if (!d) return;
-    d.confirm = event.target.value;
-    updateDirectControls();
+    setDirectConfirm(event.target.value);
   }
 });
 
@@ -267,11 +299,11 @@ $('drawer').addEventListener('keydown', function (event) {
   var d = state.drawer;
   if (!d) return;
   var target = event.target;
-  var tabBtn = target && target.closest ? target.closest('[data-drawer-tab]') : null;
+  var tabBtn = target && target.closest ? target.closest('.drawer-nav [data-drawer-tab]') : null;
   if (tabBtn && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].indexOf(event.key) !== -1) {
     event.preventDefault();
     // Follow the tabs actually rendered: the README tab is conditional.
-    var order = Array.prototype.map.call($('drawer').querySelectorAll('[data-drawer-tab]'), function (el) { return el.getAttribute('data-drawer-tab'); });
+    var order = Array.prototype.map.call($('drawer').querySelectorAll('.drawer-nav [data-drawer-tab]'), function (el) { return el.getAttribute('data-drawer-tab'); });
     if (!order.length) return;
     var ti = order.indexOf(tabBtn.getAttribute('data-drawer-tab'));
     if (ti === -1) ti = 0;
@@ -371,12 +403,14 @@ function init() {
   setupHostUi();
   watchSystemTheme();
   applyLanguage();
+  initCustomScrollbars();
   var saved = loadView();
   if (saved) {
     state.tab = saved.tab;
     state.q = saved.q;
     state.category = saved.category;
     state.source = saved.source;
+    state.permission = saved.permission;
   }
   $('market-search').value = state.q;
   var cached = loadCache();
@@ -393,6 +427,7 @@ function init() {
   renderOfflineBanner();
   if (state.tab === 'settings') enterSettings();
   else if (state.tab === 'logs') enterLogs();
+  else if (state.tab === 'backups') loadBackups();
   var tasks = [loadSources(), loadInstalled(), loadCatalog()];
   if (saved && saved.drawer) {
     tasks.push(openDrawer(saved.drawer.sourceId, saved.drawer.name, saved.drawer.version));

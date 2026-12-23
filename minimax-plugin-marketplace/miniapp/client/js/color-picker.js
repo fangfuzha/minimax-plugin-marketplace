@@ -3,6 +3,7 @@ import { $, esc, trapFocus, syncAppInert } from './dom.js';
 import { ui } from './state.js';
 import { ICONS } from './icons.js';
 import { t } from './i18n/index.js';
+import { sliderHtml, updateSlider, wireSlider } from './slider.js';
 
 var pickerState = null;
 
@@ -94,8 +95,8 @@ function pickerHtml() {
         '<span class="picker-sv-thumb" id="picker-sv-thumb" aria-hidden="true"></span>' +
       '</div>' +
       '<div class="picker-row">' +
-        '<label class="picker-label" for="picker-hue">' + esc(t('colorPicker.hue')) + '</label>' +
-        '<input type="range" id="picker-hue" class="picker-hue" min="0" max="360" step="1" value="' + Math.round(state.h) + '" aria-label="' + esc(t('colorPicker.hue')) + '">' +
+        '<span class="picker-label" id="picker-hue-label">' + esc(t('colorPicker.hue')) + '</span>' +
+        sliderHtml({ id: 'picker-hue', className: 'picker-hue', min: 0, max: 360, step: 1, value: Math.round(state.h), ariaLabelledBy: 'picker-hue-label', valueText: t('colorPicker.hueValue', { value: Math.round(state.h) }) }) +
       '</div>' +
       '<div class="picker-row">' +
         '<span class="picker-preview" id="picker-preview" role="img" aria-label="' + esc(t('colorPicker.preview')) + '" style="background: ' + esc(preview) + '"></span>' +
@@ -130,7 +131,7 @@ function syncVisuals(options) {
     thumb.style.left = (state.s * 100) + '%';
     thumb.style.top = ((1 - state.v) * 100) + '%';
   }
-  if (hue) hue.value = String(Math.round(state.h));
+  if (hue) updateSlider(hue, { min: 0, max: 360, value: Math.round(state.h), valueText: t('colorPicker.hueValue', { value: Math.round(state.h) }) });
   if (preview && preview.style) preview.style.background = hex;
   if (hexInput && (!options || options.syncInput !== false)) hexInput.value = hex.toUpperCase();
 }
@@ -224,18 +225,16 @@ function wirePickerDialog(dialog) {
       applyFromHsv();
     });
   }
-  if (hue && typeof hue.addEventListener === 'function') {
-    hue.addEventListener('input', function () {
-      if (!pickerState) return;
-      var value = Number(hue.value);
-      pickerState.h = isFinite(value) ? Math.max(0, Math.min(360, value)) : 0;
-      applyFromHsv();
-    });
-    hue.addEventListener('change', function () {
-      if (!pickerState) return;
-      var value = Number(hue.value);
-      pickerState.h = isFinite(value) ? Math.max(0, Math.min(360, value)) : 0;
-      applyFromHsv();
+  if (hue) {
+    wireSlider(hue, {
+      min: 0, max: 360, step: 1, pageStep: 10,
+      getValue: function () { return pickerState ? pickerState.h : 0; },
+      setValue: function (value) {
+        if (!pickerState) return;
+        pickerState.h = Math.max(0, Math.min(360, value));
+        applyFromHsv();
+      },
+      formatValue: function (value) { return t('colorPicker.hueValue', { value: Math.round(value) }); }
     });
   }
   if (hexInput && typeof hexInput.addEventListener === 'function') {

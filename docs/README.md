@@ -4,7 +4,7 @@
 
 ## 使用
 
-- [usage.md](usage.md)：用户使用指南——添加源、浏览/检查、预览目录下载与直接安装、已安装识别与更新/卸载、网络/同步/自我更新设置、数据清理、发布自己的源、已知限制与安全提示。
+- [usage.md](usage.md)：用户使用指南——添加源、浏览/检查、两阶段预览与直接安装、已安装识别与更新/卸载、备份恢复、权限审计、网络/同步/自我更新设置、数据清理、发布自己的源、已知限制与安全提示。
 
 ## 格式
 
@@ -12,7 +12,7 @@
 
 ## 接口与设置
 
-- [api-and-security.md](api-and-security.md)：后端 HTTP API、日志 API 与脱敏规则、安装标识与更新/卸载接口、数据目录与 trash 语义、ZIP/Plugin V1 校验安全边界、错误码与测试隔离要求。
+- [api-and-security.md](api-and-security.md)：后端 HTTP API、日志 API 与脱敏规则、安装标识与归属见证、预览令牌/备份/回滚接口、数据目录、ZIP/Plugin V1 校验安全边界、错误码与测试隔离要求。
 - [settings.md](settings.md)：设置页各分区的数据加载、交互、服务端 `settings.json` 持久化字段与错误码。
 - [ui-and-settings.md](ui-and-settings.md)：macOS HIG 界面与视觉系统、导航与刷新流程、双语 i18n 规则、颜色三维度与取色窗口、localStorage 键。
 

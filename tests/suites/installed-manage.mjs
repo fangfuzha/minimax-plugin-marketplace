@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { MARKER_FILENAME } from '../../minimax-plugin-marketplace/miniapp/node/lib/markers.mjs';
-import { api, fixtures, state } from '../fixtures/marketplace-server.mjs';
+import { resolvePluginDataRoot } from '../../minimax-plugin-marketplace/miniapp/node/lib/plugin-data.mjs';
+import { api, fixtures, installDirect, state, updateDirect } from '../fixtures/marketplace-server.mjs';
 import { githubRawRoutes, listFetchCounts } from '../fixtures/http.mjs';
 import { writeFixturePlugin } from '../fixtures/package-builders.mjs';
 import { PNG_BYTES } from '../helpers.mjs';
@@ -43,13 +44,7 @@ test('install writes marketplace marker for inbox and direct with source info', 
     version: '1.0.0',
   });
 
-  const direct = await api('POST', '/api/install', {
-    sourceId: sourceUpdId,
-    name: 'upd-plugin',
-    version: '1.0.0',
-    mode: 'direct',
-    confirm: 'upd-plugin',
-  });
+  const direct = await installDirect(sourceUpdId, 'upd-plugin', '1.0.0');
   assert.equal(direct.status, 200, JSON.stringify(direct.body));
   assert.equal(direct.body.marker.installMode, 'direct');
   const directDir = join(pluginsDir, 'upd-plugin');
@@ -79,13 +74,7 @@ test('install writes marketplace marker for inbox and direct with source info', 
 
 test('installed scan reports managed marker, latestVersion and updateAvailable', async () => {
   const { sourceUpdId, sourceMainId, pluginsDir } = state;
-  const sameDirect = await api('POST', '/api/install', {
-    sourceId: sourceUpdId,
-    name: 'same-plugin',
-    version: '1.0.0',
-    mode: 'direct',
-    confirm: 'same-plugin',
-  });
+  const sameDirect = await installDirect(sourceUpdId, 'same-plugin', '1.0.0');
   assert.equal(sameDirect.status, 200, JSON.stringify(sameDirect.body));
 
   const externalDir = await writeFixturePlugin(pluginsDir, 'external-plugin', '9.9.9');
@@ -216,31 +205,46 @@ test('installed scan reports managed marker, latestVersion and updateAvailable',
   }
 });
 
-test('uninstall moves managed plugin dir to trash and rejects external plugins', async () => {
-  const { pluginsDir, dataDir } = state;
+test('uninstall backs up managed plugin dir and rejects external plugins', async () => {
+  const { pluginsDir, dataDir, pluginDataRoot } = state;
+  const sameLiveDir = join(pluginDataRoot, 'liveboards', 'same-plugin');
+  const sameHooksDir = join(pluginDataRoot, 'hooks', 'same-plugin');
+  const externalLiveDir = join(pluginDataRoot, 'liveboards', 'external-plugin');
+  await mkdir(sameLiveDir, { recursive: true });
+  await mkdir(sameHooksDir, { recursive: true });
+  await mkdir(externalLiveDir, { recursive: true });
   const managed = await api('POST', '/api/uninstall', { name: 'same-plugin' });
   assert.equal(managed.status, 200, JSON.stringify(managed.body));
   assert.equal(managed.body.ok, true);
   assert.equal(managed.body.name, 'same-plugin');
-  const trashDir = resolve(dataDir, 'trash');
-  assert.equal(dirname(resolve(managed.body.trashedTo)), trashDir);
-  assert.ok(basename(managed.body.trashedTo).startsWith('same-plugin-'));
-  assert.equal(existsSync(managed.body.trashedTo), true);
-  const trashedMarker = JSON.parse(await readFile(join(managed.body.trashedTo, MARKER_FILENAME), 'utf8'));
+  assert.equal(managed.body.removed, true);
+  assert.equal(managed.body.trashedTo, undefined, 'uninstall no longer moves the plugin to trash');
+  assert.match(managed.body.backupId, /^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{6}$/);
+  const backupDir = join(dataDir, 'backups', 'same-plugin', managed.body.backupId);
+  const trashedMarker = JSON.parse(await readFile(join(backupDir, 'payload', MARKER_FILENAME), 'utf8'));
   assert.equal(trashedMarker.name, 'same-plugin');
+  const backupMeta = JSON.parse(await readFile(join(backupDir, 'meta.json'), 'utf8'));
+  assert.equal(backupMeta.reason, 'uninstall');
+  assert.equal(backupMeta.pluginId, 'same-plugin');
+  const trashEntries = existsSync(join(dataDir, 'trash')) ? await readdir(join(dataDir, 'trash')) : [];
+  assert.equal(trashEntries.some((entry) => entry.startsWith('same-plugin-')), false, 'uninstall does not use trash');
   assert.equal(existsSync(join(pluginsDir, 'same-plugin')), false);
+  assert.equal(existsSync(sameLiveDir), true, '默认卸载不删除插件数据');
+  assert.equal(existsSync(sameHooksDir), true, '默认卸载不删除插件 Hook 数据');
 
   const afterUninstall = await api('GET', '/api/installed');
   assert.equal(afterUninstall.body.items.some((item) => item.name === 'same-plugin'), false);
 
   for (const name of ['external-plugin', 'tampered-plugin', 'mismatch-plugin']) {
-    const refused = await api('POST', '/api/uninstall', { name });
+    const refused = await api('POST', '/api/uninstall', name === 'external-plugin' ? { name, deleteData: true } : { name });
     assert.equal(refused.status, 409, name);
     assert.equal(refused.body.ok, false);
     assert.equal(refused.body.error.code, 'not-managed');
     assert.ok(refused.body.error.message.includes('不是由插件市场安装'), refused.body.error.message);
     assert.equal(existsSync(join(pluginsDir, name)), true);
   }
+
+  assert.equal(existsSync(externalLiveDir), true, '被拒绝的卸载不删除插件数据');
 
   const orphan = await api('POST', '/api/uninstall', { name: 'orphan-plugin' });
   assert.equal(orphan.status, 200, 'managed plugin with unavailable source can still be uninstalled');
@@ -255,33 +259,97 @@ test('uninstall moves managed plugin dir to trash and rejects external plugins',
   assert.equal(invalid.body.error.code, 'invalid-name');
 });
 
+test('uninstall deleteData removes only the plugin host data directories', async () => {
+  const { sourceUpdId, pluginsDir, pluginDataRoot, dataDir, tempRoot } = state;
+  const installed = await installDirect(sourceUpdId, 'same-plugin', '1.0.0');
+  assert.equal(installed.status, 200, JSON.stringify(installed.body));
+  const pluginDir = join(pluginsDir, 'same-plugin');
+  assert.equal(existsSync(pluginDir), true);
+
+  const pluginLiveDir = join(pluginDataRoot, 'liveboards', 'same-plugin');
+  const pluginHooksDir = join(pluginDataRoot, 'hooks', 'same-plugin');
+  await mkdir(pluginLiveDir, { recursive: true });
+  await mkdir(pluginHooksDir, { recursive: true });
+  await writeFile(join(pluginLiveDir, 'settings.json'), '{"ok":true}');
+  await writeFile(join(pluginHooksDir, 'state.json'), '{"ok":true}');
+  const keepLiveDir = join(pluginDataRoot, 'liveboards', 'keep-plugin');
+  const keepHooksDir = join(pluginDataRoot, 'hooks', 'keep-plugin');
+  await mkdir(keepLiveDir, { recursive: true });
+  await mkdir(keepHooksDir, { recursive: true });
+  await writeFile(join(keepLiveDir, 'x'), 'x');
+  await writeFile(join(keepHooksDir, 'x'), 'x');
+
+  const invalid = await api('POST', '/api/uninstall', { name: 'same-plugin', deleteData: 'yes' });
+  assert.equal(invalid.status, 400, JSON.stringify(invalid.body));
+  assert.equal(invalid.body.error.code, 'invalid-request');
+  assert.equal(existsSync(pluginDir), true, '非法 deleteData 不产生副作用');
+  assert.equal(existsSync(pluginLiveDir), true);
+  assert.equal(existsSync(pluginHooksDir), true);
+
+  const removed = await api('POST', '/api/uninstall', { name: 'same-plugin', deleteData: true });
+  assert.equal(removed.status, 200, JSON.stringify(removed.body));
+  assert.equal(removed.body.ok, true);
+  assert.equal(removed.body.removed, true);
+  assert.equal(removed.body.data.requested, true);
+  assert.equal(removed.body.data.deleted, true);
+  assert.deepEqual(new Set(removed.body.data.removed), new Set(['liveboards', 'hooks']));
+  assert.deepEqual(removed.body.data.failed, []);
+
+  assert.equal(existsSync(pluginDir), false);
+  assert.equal(existsSync(pluginLiveDir), false);
+  assert.equal(existsSync(pluginHooksDir), false);
+  assert.equal(existsSync(join(keepLiveDir, 'x')), true, '兄弟插件数据不受影响');
+  assert.equal(existsSync(join(keepHooksDir, 'x')), true, '兄弟插件 Hook 数据不受影响');
+
+  assert.equal(
+    resolvePluginDataRoot({ dataDir: join(pluginDataRoot, 'liveboards', 'minimax-plugin-marketplace') }),
+    pluginDataRoot,
+  );
+  assert.equal(resolvePluginDataRoot({ pluginsDir }), pluginDataRoot);
+  assert.equal(resolvePluginDataRoot({ dataDir: join(dataDir, 'plain'), pluginsDir: join(tempRoot, 'not-plugins') }), null);
+});
+
+test('uninstall deleteData reports partial failure without rolling back', async () => {
+  const { sourceUpdId, pluginsDir, pluginDataRoot } = state;
+  const installed = await installDirect(sourceUpdId, 'same-plugin', '1.0.0');
+  assert.equal(installed.status, 200, JSON.stringify(installed.body));
+  const pluginDir = join(pluginsDir, 'same-plugin');
+  const liveTarget = join(pluginDataRoot, 'liveboards', 'same-plugin');
+  const hooksTarget = join(pluginDataRoot, 'hooks', 'same-plugin');
+  await mkdir(dirname(liveTarget), { recursive: true });
+  await writeFile(liveTarget, 'not a directory');
+  await mkdir(hooksTarget, { recursive: true });
+
+  const res = await api('POST', '/api/uninstall', { name: 'same-plugin', deleteData: true });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(existsSync(pluginDir), false, '部分失败不回滚卸载');
+  assert.equal(res.body.data.requested, true);
+  assert.equal(res.body.data.deleted, false);
+  assert.ok(res.body.data.removed.includes('hooks'));
+  assert.ok(res.body.data.failed.some((entry) => entry.kind === 'liveboards' && entry.code === 'not-directory'));
+  assert.equal(existsSync(liveTarget), true, '非目录目标不会被删除');
+});
+
 test('update replaces managed plugin, handles up-to-date, failures and rejections', async () => {
   const { sourceUpdId, pluginsDir, dataDir, httpBase } = state;
-  const badInstall = await api('POST', '/api/install', {
-    sourceId: sourceUpdId,
-    name: 'badupd-plugin',
-    version: '1.0.0',
-    mode: 'direct',
-    confirm: 'badupd-plugin',
-  });
+  const badInstall = await installDirect(sourceUpdId, 'badupd-plugin', '1.0.0');
   assert.equal(badInstall.status, 200, JSON.stringify(badInstall.body));
   const badDir = join(pluginsDir, 'badupd-plugin');
   const badMarkerBefore = await readFile(join(badDir, MARKER_FILENAME), 'utf8');
-  const badFailed = await api('POST', '/api/update', { name: 'badupd-plugin' });
+  const badFailed = await updateDirect('badupd-plugin');
   assert.equal(badFailed.status, 400, JSON.stringify(badFailed.body));
   assert.equal(badFailed.body.error.code, 'invalid-entry-path');
   const badManifestAfter = JSON.parse(await readFile(join(badDir, '.minimax-plugin', 'plugin.json'), 'utf8'));
   assert.equal(badManifestAfter.version, '1.0.0', 'old version remains after failed update');
   assert.equal(await readFile(join(badDir, MARKER_FILENAME), 'utf8'), badMarkerBefore);
-  const trashAfterFail = existsSync(join(dataDir, 'trash')) ? await readdir(join(dataDir, 'trash')) : [];
-  assert.equal(trashAfterFail.some((entry) => entry.startsWith('badupd-plugin-')), false);
+  assert.equal(existsSync(join(dataDir, 'backups', 'badupd-plugin')), false, 'failed update leaves no backup');
   assert.deepEqual(
     (await readdir(pluginsDir)).filter((entry) => entry.startsWith('.marketplace-staging-')),
     [],
     'staging cleaned after failed update',
   );
 
-  const updated = await api('POST', '/api/update', { name: 'upd-plugin' });
+  const updated = await updateDirect('upd-plugin');
   assert.equal(updated.status, 200, JSON.stringify(updated.body));
   assert.equal(updated.body.ok, true);
   assert.equal(updated.body.updated, true);
@@ -305,18 +373,22 @@ test('update replaces managed plugin, handles up-to-date, failures and rejection
   });
   const updManifest = JSON.parse(await readFile(join(updDir, '.minimax-plugin', 'plugin.json'), 'utf8'));
   assert.equal(updManifest.version, '2.0.0');
-  const trashNames = await readdir(join(dataDir, 'trash'));
-  const updTrash = trashNames.find((entry) => entry.startsWith('upd-plugin-'));
-  assert.ok(updTrash, 'old plugin dir moved to trash');
-  const oldManifest = JSON.parse(await readFile(join(dataDir, 'trash', updTrash, '.minimax-plugin', 'plugin.json'), 'utf8'));
+  assert.match(updated.body.backupId, /^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{6}$/);
+  const updBackupDir = join(dataDir, 'backups', 'upd-plugin', updated.body.backupId);
+  const updMeta = JSON.parse(await readFile(join(updBackupDir, 'meta.json'), 'utf8'));
+  assert.equal(updMeta.reason, 'update');
+  assert.equal(updMeta.version, '1.0.0');
+  const oldManifest = JSON.parse(await readFile(join(updBackupDir, 'payload', '.minimax-plugin', 'plugin.json'), 'utf8'));
   assert.equal(oldManifest.version, '1.0.0');
+  const trashNames = await readdir(join(dataDir, 'trash'));
+  assert.equal(trashNames.some((entry) => entry.startsWith('upd-plugin-')), false, 'update keeps a backup instead of trash');
   assert.deepEqual(
     (await readdir(pluginsDir)).filter((entry) => entry.startsWith('.marketplace-staging-')),
     [],
     'no staging residue after update',
   );
 
-  const upToDate = await api('POST', '/api/update', { name: 'upd-plugin' });
+  const upToDate = await updateDirect('upd-plugin');
   assert.equal(upToDate.status, 200);
   assert.equal(upToDate.body.ok, true);
   assert.equal(upToDate.body.upToDate, true);
@@ -330,12 +402,12 @@ test('update replaces managed plugin, handles up-to-date, failures and rejection
   assert.equal(updItem.updateAvailable, false);
 
   for (const name of ['external-plugin', 'tampered-plugin']) {
-    const refused = await api('POST', '/api/update', { name });
+    const refused = await api('POST', '/api/update/preview', { name });
     assert.equal(refused.status, 409, name);
     assert.equal(refused.body.error.code, 'not-managed');
     assert.ok(refused.body.error.message.includes('不是由插件市场安装'), refused.body.error.message);
   }
-  const missing = await api('POST', '/api/update', { name: 'no-such-plugin' });
+  const missing = await api('POST', '/api/update/preview', { name: 'no-such-plugin' });
   assert.equal(missing.status, 404);
   assert.equal(missing.body.error.code, 'not-installed');
 
@@ -357,7 +429,7 @@ test('update replaces managed plugin, handles up-to-date, failures and rejection
     },
   };
   await writeFixturePlugin(pluginsDir, 'ghost-missing', '1.0.0', ghostMarker);
-  const noSource = await api('POST', '/api/update', { name: 'ghost-missing' });
+  const noSource = await api('POST', '/api/update/preview', { name: 'ghost-missing' });
   assert.equal(noSource.status, 409);
   assert.equal(noSource.body.error.code, 'source-unavailable');
 
@@ -373,7 +445,7 @@ test('update replaces managed plugin, handles up-to-date, failures and rejection
       version: '1.0.0',
     },
   });
-  const noEntry = await api('POST', '/api/update', { name: 'ghost-entry' });
+  const noEntry = await api('POST', '/api/update/preview', { name: 'ghost-entry' });
   assert.equal(noEntry.status, 409);
   assert.equal(noEntry.body.error.code, 'source-unavailable');
 });
@@ -383,7 +455,7 @@ test('update and installed scan respect the effective source state', async () =>
   const disabled = await api('POST', '/api/sources/' + encodeURIComponent(sourceUpdId) + '/enable', { enabled: false });
   assert.equal(disabled.status, 200, JSON.stringify(disabled.body));
   try {
-    const res = await api('POST', '/api/update', { name: 'upd-plugin' });
+    const res = await api('POST', '/api/update/preview', { name: 'upd-plugin' });
     assert.equal(res.status, 400, JSON.stringify(res.body));
     assert.equal(res.body.error.code, 'source-disabled');
     const installed = await api('GET', '/api/installed');
@@ -406,13 +478,7 @@ test('update and installed scan respect the effective source state', async () =>
     const independent = await api('POST', '/api/sources', { url: 'https://github.com/acme/alpha-repo' });
     assert.equal(independent.status, 200, JSON.stringify(independent.body));
     independentId = independent.body.source.id;
-    const installedAlpha = await api('POST', '/api/install', {
-      sourceId: independentId,
-      name: 'alpha-plugin',
-      version: '1.0.0',
-      mode: 'direct',
-      confirm: 'alpha-plugin',
-    });
+    const installedAlpha = await installDirect(independentId, 'alpha-plugin', '1.0.0');
     assert.equal(installedAlpha.status, 200, JSON.stringify(installedAlpha.body));
 
     const listAdded = await api('POST', '/api/sources', { url: httpBase + '/lists/minimax-plugin-repo-list.txt' });
@@ -496,7 +562,7 @@ test('installed scan and update fall back to marker sourceUrl when sourceId is s
     assert.equal(item.latestVersion, '1.0.0', 'stale sourceId falls back to the subscription child index');
     assert.equal(item.updateAvailable, false);
 
-    const upToDate = await api('POST', '/api/update', { name: 'alpha-plugin' });
+    const upToDate = await updateDirect('alpha-plugin');
     assert.equal(upToDate.status, 200, JSON.stringify(upToDate.body));
     assert.equal(upToDate.body.upToDate, true, 'update resolves the fallback source instead of source-unavailable');
 
@@ -522,7 +588,7 @@ test('installed scan and update fall back to marker sourceUrl when sourceId is s
     const disabledItem = scanDisabled.body.items.find((entry) => entry.name === 'alpha-plugin');
     assert.equal(disabledItem.latestVersion, null);
     assert.equal(disabledItem.updateAvailable, null);
-    const updateDisabled = await api('POST', '/api/update', { name: 'alpha-plugin' });
+    const updateDisabled = await api('POST', '/api/update/preview', { name: 'alpha-plugin' });
     assert.equal(updateDisabled.status, 400, JSON.stringify(updateDisabled.body));
     assert.equal(updateDisabled.body.error.code, 'source-disabled');
     const reenabled = await api('POST', '/api/sources/' + encodeURIComponent(alphaChild.id) + '/enable', {
@@ -547,7 +613,7 @@ test('installed scan and update fall back to marker sourceUrl when sourceId is s
     const missItem = scanMiss.body.items.find((entry) => entry.name === 'stale-miss-plugin');
     assert.equal(missItem.latestVersion, null);
     assert.equal(missItem.updateAvailable, null);
-    const updateMiss = await api('POST', '/api/update', { name: 'stale-miss-plugin' });
+    const updateMiss = await api('POST', '/api/update/preview', { name: 'stale-miss-plugin' });
     assert.equal(updateMiss.status, 409, JSON.stringify(updateMiss.body));
     assert.equal(updateMiss.body.error.code, 'source-unavailable');
   } finally {

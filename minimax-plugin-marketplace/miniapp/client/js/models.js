@@ -56,7 +56,7 @@ function normalizeConflictSource(raw) {
     id: id,
     name: firstText(raw.name, ''),
     url: typeof raw.url === 'string' ? raw.url : '',
-    kind: raw.kind === 'child' ? 'child' : 'source',
+    kind: raw.kind === 'list' ? 'list' : raw.kind === 'child' ? 'child' : 'source',
     enabled: raw.enabled !== false,
     conflictDisabled: raw.conflictDisabled === true,
     parentSourceId: raw.parentSourceId !== undefined && raw.parentSourceId !== null ? String(raw.parentSourceId) : null,
@@ -105,6 +105,10 @@ function normalizeEntry(raw) {
   var installedVersion = typeof raw.installedVersion === 'string' && raw.installedVersion ? raw.installedVersion : null;
   return {
     sourceId: String(sourceId),
+    // Own-property presence distinguishes "hydrated as unknown" (null) from "not requested" (undefined).
+    permissionsAudit: Object.prototype.hasOwnProperty.call(raw, 'permissionsAudit') && raw.permissionsAudit && typeof raw.permissionsAudit === 'object' ? raw.permissionsAudit : (Object.prototype.hasOwnProperty.call(raw, 'permissionsAudit') ? null : undefined),
+    minHostVersion: typeof raw.minHostVersion === 'string' ? raw.minHostVersion : (Object.prototype.hasOwnProperty.call(raw, 'minHostVersion') ? null : undefined),
+    permissionsFrom: raw.permissionsFrom === 'index' || raw.permissionsFrom === 'installed' ? raw.permissionsFrom : (Object.prototype.hasOwnProperty.call(raw, 'permissionsFrom') ? null : undefined),
     sourceName: firstText(raw.sourceName, raw.source && typeof raw.source === 'object' ? raw.source.name : '', ''),
     parentSourceId: raw.parentSourceId !== undefined && raw.parentSourceId !== null ? String(raw.parentSourceId) : null,
     parentSourceName: typeof raw.parentSourceName === 'string' && raw.parentSourceName ? raw.parentSourceName : null,
@@ -159,6 +163,11 @@ function normalizeInstalled(raw) {
     marker: marker,
     latestVersion: latestVersion,
     updateAvailable: updateAvailable,
+    targetRevision: typeof raw.targetRevision === 'string' ? raw.targetRevision : null,
+    attested: raw.attested === true,
+    permissionsAudit: raw.permissionsAudit && typeof raw.permissionsAudit === 'object' ? raw.permissionsAudit : null,
+    minHostVersion: typeof raw.minHostVersion === 'string' ? raw.minHostVersion : null,
+    sourceCommit: typeof raw.sourceCommit === 'string' ? raw.sourceCommit : null,
     iconUrl: typeof raw.iconUrl === 'string' ? raw.iconUrl : '',
     darkIconUrl: typeof raw.darkIconUrl === 'string' ? raw.darkIconUrl : ''
   };

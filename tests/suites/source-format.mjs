@@ -25,6 +25,7 @@ test('examples/minimax-plugin-bazaar.json and repo list examples parse', async (
   assert.ok(Object.keys(index.plugins).length >= 1);
   const example = index.plugins['example-plugin'];
   assert.ok(example, 'example-plugin present');
+  assert.deepEqual(example.permissions, { device: ['notifications'] }, 'example declares plugin permissions');
   assert.equal(example.iconUrl, 'https://example.com/assets/example-plugin.png');
   assert.equal(example.releases['1.0.0'].package.kind, 'zip');
   assert.equal(example.releases['1.0.0'].package.sha256.length, 64);
@@ -34,6 +35,7 @@ test('examples/minimax-plugin-bazaar.json and repo list examples parse', async (
   assert.equal(helper.releases['0.2.0'].package.sha256, null);
   assert.equal(helper.releases['0.2.0'].package.archiveUrl, 'https://codeload.github.com/example/markdown-helper/zip/main');
   assert.equal(helper.releases['0.2.0'].package.repo.subdir, 'plugins/markdown-helper');
+  assert.deepEqual(helper.releases['0.2.0'].permissions, { host: ['navigation.read'] }, 'example release declares its own permissions');
 
   const listExamplePath = join(repoRoot, 'examples', 'minimax-plugin-repo-list.txt');
   assert.equal(existsSync(listExamplePath), true, 'example repo list exists');
@@ -73,6 +75,7 @@ test('new index format: parsing, validation, relative URLs, semver and sha256 ru
         distributor: 'bob',
         distributor_url: 'https://example.test/bob',
         packages: { x86_64: 'ignored' },
+        permissions: { device: ['camera'], agent: ['run'] },
         releases: {
           '1.0.0': {
             changelog: 'first',
@@ -80,6 +83,7 @@ test('new index format: parsing, validation, relative URLs, semver and sha256 ru
             download_url: '../pkg/demo-1.0.0.zip',
             sha256: 'A'.repeat(64),
             size: 10,
+            permissions: { connector: ['github'] },
           },
           '1.1.0-beta.1': {
             download_url: 'https://github.com/acme/demo',
@@ -112,6 +116,7 @@ test('new index format: parsing, validation, relative URLs, semver and sha256 ru
   assert.equal(plugin.maintainerUrl, 'https://example.test/source/alice');
   assert.equal(plugin.distributor, 'bob');
   assert.equal(plugin.distributorUrl, 'https://example.test/bob');
+  assert.deepEqual(plugin.permissions, { agent: ['run'], device: ['camera'] }, 'plugin permissions are normalised');
 
   const zipRelease = plugin.releases['1.0.0'];
   assert.equal(zipRelease.updatedAt, '2026-12-17T00:00:00Z');
@@ -119,6 +124,7 @@ test('new index format: parsing, validation, relative URLs, semver and sha256 ru
   assert.equal(zipRelease.package.downloadUrl, 'https://example.test/pkg/demo-1.0.0.zip');
   assert.equal(zipRelease.package.sha256, 'a'.repeat(64));
   assert.equal(zipRelease.package.size, 10);
+  assert.deepEqual(zipRelease.permissions, { connector: ['github'] }, 'release permissions stay separate from the plugin default');
 
   const rootRepo = plugin.releases['1.1.0-beta.1'];
   assert.equal(rootRepo.package.kind, 'github-repo');
@@ -126,6 +132,7 @@ test('new index format: parsing, validation, relative URLs, semver and sha256 ru
   assert.equal(rootRepo.package.downloadUrl, 'https://github.com/acme/demo');
   assert.equal(rootRepo.package.archiveUrl, 'https://codeload.github.com/acme/demo/zip/HEAD');
   assert.equal(rootRepo.package.repo.subdir, null);
+  assert.equal(rootRepo.permissions, null, 'a release without its own declaration is null (inheritance happens on read)');
 
   const treeRepo = plugin.releases['1.2.0'];
   assert.equal(treeRepo.package.kind, 'github-repo');
@@ -166,6 +173,14 @@ test('new index format: parsing, validation, relative URLs, semver and sha256 ru
     d.plugins['demo-one'].releases.v1 = { download_url: 'https://example.test/x.zip', sha256: 'a'.repeat(64) };
   }, 'bad semver');
   expectFail((d) => { d.plugins['demo-one'].releases['1.0.0'].download_url = 'http://github.com/acme/demo'; }, 'http repo link');
+  expectFail((d) => { d.plugins['demo-one'].permissions = { mystery: [] }; }, 'unknown permission domain');
+  expectFail((d) => { d.plugins['demo-one'].permissions = { device: ['foo'] }; }, 'unknown permission item');
+  expectFail((d) => { d.plugins['demo-one'].permissions = { device: 'camera' }; }, 'non-array permission items');
+  expectFail((d) => { d.plugins['demo-one'].permissions = { device: ['camera', 'camera'] }; }, 'duplicate permission item');
+  expectFail((d) => { d.plugins['demo-one'].permissions = ['camera']; }, 'array declaration');
+  expectFail((d) => { d.plugins['demo-one'].permissions = null; }, 'null declaration');
+  expectFail((d) => { d.plugins['demo-one'].permissions = { connector: ['BAD NAME'] }; }, 'bad connector provider');
+  expectFail((d) => { d.plugins['demo-one'].releases['1.0.0'].permissions = { host: ['navigation.write'] }; }, 'unknown release permission');
   expectFail((d) => {
     d.plugins['demo-one'].releases['1.0.0'].download_url = 'https://user:pass@github.com/acme/demo';
   }, 'credential repo link');
@@ -178,6 +193,7 @@ test('new index format: parsing, validation, relative URLs, semver and sha256 ru
         'old-plugin': {
           displayName: 'Old Plugin',
           description: 'legacy',
+          permissions: { session: ['read'] },
           releases: {
             '1.0.0': {
               package: { downloadUrl: 'https://example.test/old.zip', sha256: 'c'.repeat(64), size: 1, fileCount: 2 },
@@ -190,6 +206,8 @@ test('new index format: parsing, validation, relative URLs, semver and sha256 ru
   );
   assert.equal(legacy.format, 'v1');
   assert.equal(legacy.plugins['old-plugin'].releases['1.0.0'].package.kind, 'zip');
+  assert.deepEqual(legacy.plugins['old-plugin'].permissions, { session: ['read'] }, 'legacy camelCase indexes accept the same permissions field');
+  assert.equal(legacy.plugins['old-plugin'].releases['1.0.0'].permissions, null);
 });
 
 test('github repository download links: parsing rules and archive URL', () => {

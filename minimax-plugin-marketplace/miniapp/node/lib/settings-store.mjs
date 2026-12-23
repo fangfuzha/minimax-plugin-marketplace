@@ -9,6 +9,11 @@ export const MAX_GITHUB_PROXY_URLS = 16;
 export const MAX_GITHUB_TOKEN_LENGTH = 512;
 export const MAX_SYNC_INTERVAL_MINUTES = 10080;
 export const DEFAULT_SYNC_INTERVAL_MINUTES = 15;
+export const MIN_BACKUPS_PER_PLUGIN = 1;
+export const MAX_BACKUPS_PER_PLUGIN = 20;
+export const DEFAULT_BACKUPS_PER_PLUGIN = 5;
+export const DOWNLOAD_METHODS = Object.freeze(['auto', 'http', 'git', 'gh']);
+export const DEFAULT_DOWNLOAD_METHOD = 'auto';
 
 // 默认 GitHub 加速源：仅在用户从未自定义过加速源时生效（见 githubProxyUrlsCustomized）。
 export const DEFAULT_GITHUB_PROXY_URLS = Object.freeze(['https://gh-proxy.com/']);
@@ -23,6 +28,8 @@ export function defaultSettings() {
     autoSyncIntervalMinutes: DEFAULT_SYNC_INTERVAL_MINUTES,
     autoSyncIntervalCustomized: false,
     autoUpdateInstalled: true,
+    maxBackupsPerPlugin: DEFAULT_BACKUPS_PER_PLUGIN,
+    downloadMethod: DEFAULT_DOWNLOAD_METHOD,
     selfUpdateEnabled: false,
     selfUpdateUrl: DEFAULT_SELF_UPDATE_URL,
   };
@@ -157,6 +164,13 @@ export function normalizeStoredSettings(raw) {
   for (const key of ['autoCleanDownloads', 'autoUpdateInstalled', 'selfUpdateEnabled']) {
     if (typeof raw[key] === 'boolean') out[key] = raw[key];
   }
+  out.downloadMethod = DOWNLOAD_METHODS.includes(raw.downloadMethod) ? raw.downloadMethod : DEFAULT_DOWNLOAD_METHOD;
+  out.maxBackupsPerPlugin =
+    Number.isInteger(raw.maxBackupsPerPlugin) &&
+    raw.maxBackupsPerPlugin >= MIN_BACKUPS_PER_PLUGIN &&
+    raw.maxBackupsPerPlugin <= MAX_BACKUPS_PER_PLUGIN
+      ? raw.maxBackupsPerPlugin
+      : DEFAULT_BACKUPS_PER_PLUGIN;
   // 自动同步间隔迁移：显式标记过的设置（含显式 0 关闭）原样保留；旧文件中的
   // 正整数视为用户自定义；旧默认 0 或非法值迁移为新的默认间隔。
   if (raw.autoSyncIntervalCustomized === true) {
@@ -206,6 +220,8 @@ export class SettingsStore {
       autoCleanDownloads: this.settings.autoCleanDownloads,
       autoSyncIntervalMinutes: this.settings.autoSyncIntervalMinutes,
       autoUpdateInstalled: this.settings.autoUpdateInstalled,
+      maxBackupsPerPlugin: this.settings.maxBackupsPerPlugin,
+      downloadMethod: this.settings.downloadMethod,
       selfUpdateEnabled: this.settings.selfUpdateEnabled,
       selfUpdateUrl: DEFAULT_SELF_UPDATE_URL,
     };
@@ -246,6 +262,23 @@ export class SettingsStore {
         }
         next[key] = input[key];
       }
+    }
+    if (input.maxBackupsPerPlugin !== undefined) {
+      const value = input.maxBackupsPerPlugin;
+      if (!Number.isInteger(value) || value < MIN_BACKUPS_PER_PLUGIN || value > MAX_BACKUPS_PER_PLUGIN) {
+        throw new MarketplaceError(
+          'invalid-settings',
+          'maxBackupsPerPlugin 必须是 ' + MIN_BACKUPS_PER_PLUGIN + '..' + MAX_BACKUPS_PER_PLUGIN + ' 的整数',
+          400,
+        );
+      }
+      next.maxBackupsPerPlugin = value;
+    }
+    if (input.downloadMethod !== undefined) {
+      if (!DOWNLOAD_METHODS.includes(input.downloadMethod)) {
+        throw new MarketplaceError('invalid-settings', 'downloadMethod 必须是 auto、http、git 或 gh', 400);
+      }
+      next.downloadMethod = input.downloadMethod;
     }
     if (input.autoSyncIntervalMinutes !== undefined) {
       const value = input.autoSyncIntervalMinutes;

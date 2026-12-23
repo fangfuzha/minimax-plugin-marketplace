@@ -1106,20 +1106,91 @@ export class SourceStore {
   }
 
   /**
-   * 完全重合（插件名集合与各插件最新版本完全一致）的可见仓库源只保留一个：
-   * - 手动启用（setEnabled）传 preferKeepId：保留被启用者，其余自动禁用并标记 conflictDisabled；
-   * - 刷新/启动协调不传：保留 this.sources 顺序最靠前者。
-   * add() 新增的源同样参与协调：与已启用源完全重合时被自动禁用并标记 conflictDisabled。
+   * 订阅源下的子仓库缓存索引（缺失/拉取失败的子仓库忽略），按 children 顺序。
+   * 与子项当前是否启用/冲突禁用无关：以订阅源声明的仓库内容为准。
    */
-  async _reconcileFullDuplicates({ preferKeepId = null } = {}) {
-    const refs = (await this._indexedRefs()).filter((ref) => ref.effectiveEnabled);
+  async _listChildIndexes(source) {
+    const indexes = [];
+    for (const child of source.children ?? []) {
+      const index = await this.readIndex(child.id);
+      if (index) indexes.push(index);
+    }
+    return indexes;
+  }
+
+  /**
+   * 订阅源的聚合索引：同插件名跨子仓库合并 releases（版本取并集），
+   * 交给 pluginFingerprint 时自然取每个插件的最高版本。
+   */
+  _listAggregateIndex(source, indexes) {
+    const plugins = {};
+    for (const index of indexes) {
+      const entries = index && index.plugins && typeof index.plugins === 'object' ? index.plugins : {};
+      for (const [name, plugin] of Object.entries(entries)) {
+        const releases = plugin && typeof plugin === 'object' && plugin.releases && typeof plugin.releases === 'object' ? Object.keys(plugin.releases) : [];
+        if (releases.length === 0) continue;
+        const merged = plugins[name] ?? (plugins[name] = { releases: {} });
+        for (const version of releases) merged.releases[version] = {};
+      }
+    }
+    return { schemaVersion: 1, sourceInfo: { name: source.name ?? '', author: '' }, plugins };
+  }
+
+  /** 订阅源指纹（按其子仓库索引对象身份缓存）：任一子仓库索引被刷新/移除后自动重算。 */
+  _listFingerprintFor(source, indexes) {
+    const key = 'list:' + source.id;
+    const cached = this._fingerprints.get(key);
+    if (cached && cached.indexes.length === indexes.length && cached.indexes.every((index, i) => index === indexes[i])) {
+      return cached.fingerprint;
+    }
+    const fingerprint = pluginFingerprint(this._listAggregateIndex(source, indexes));
+    this._fingerprints.set(key, { indexes, fingerprint });
+    return fingerprint;
+  }
+
+  /**
+   * 顶层订阅源引用（用于 list-vs-list 冲突检测与完全重合协调），按 this.sources 顺序。
+   * fingerprint 为聚合其全部子仓库缓存索引后的插件指纹。
+   */
+  async _listRefs() {
+    const refs = [];
+    for (const source of this.sources) {
+      if (source.kind !== 'list') continue;
+      const indexes = await this._listChildIndexes(source);
+      refs.push({
+        kind: 'list',
+        id: source.id,
+        name: source.name || source.url,
+        url: source.url,
+        author: null,
+        homepage: null,
+        parent: null,
+        ref: source,
+        effectiveEnabled: source.enabled !== false,
+        conflictDisabled: source.conflictDisabled === true,
+        fingerprint: this._listFingerprintFor(source, indexes),
+      });
+    }
+    return refs;
+  }
+
+  /** 比较两个引用的插件指纹：仓库源/子仓库读索引缓存，订阅源用聚合指纹。 */
+  _compareRefs(a, b) {
+    const fingerprintA = a.fingerprint ?? this._fingerprintFor(a.id, a.index);
+    const fingerprintB = b.fingerprint ?? this._fingerprintFor(b.id, b.index);
+    return compareFingerprints(fingerprintA, fingerprintB);
+  }
+
+  /**
+   * 在已启用引用集合中按完全重合连通分量协调：保留 preferKeepId（命中分量时）
+   * 或顺序最靠前者，其余置 enabled=false、conflictDisabled=true。
+   * 返回被自动禁用的 id 列表。
+   */
+  _reconcileComponents(refs, preferKeepId) {
     const adjacency = refs.map(() => []);
     for (let i = 0; i < refs.length; i += 1) {
       for (let j = i + 1; j < refs.length; j += 1) {
-        const result = compareFingerprints(
-          this._fingerprintFor(refs[i].id, refs[i].index),
-          this._fingerprintFor(refs[j].id, refs[j].index),
-        );
+        const result = this._compareRefs(refs[i], refs[j]);
         if (result?.fullDuplicate) {
           adjacency[i].push(j);
           adjacency[j].push(i);
@@ -1154,6 +1225,22 @@ export class SourceStore {
         disabledIds.push(ref.id);
       }
     }
+    return disabledIds;
+  }
+
+  /**
+   * 完全重合（插件名集合与各插件最新版本完全一致）的来源只保留一个：
+   * 第一阶段协调顶层订阅源（聚合指纹），第二阶段协调仓库源/子仓库。
+   * - 手动启用（setEnabled）传 preferKeepId：保留被启用者，其余自动禁用并标记 conflictDisabled；
+   * - 刷新/启动协调不传：保留 this.sources 顺序最靠前者（即先添加的）；
+   * - 第一阶段禁用订阅源后，其子仓库有效启用状态为 false，不再进入第二阶段启用集。
+   * add() 新增的源同样参与协调：与已启用源完全重合时被自动禁用并标记 conflictDisabled。
+   */
+  async _reconcileFullDuplicates({ preferKeepId = null } = {}) {
+    const listRefs = (await this._listRefs()).filter((ref) => ref.effectiveEnabled);
+    const disabledIds = this._reconcileComponents(listRefs, preferKeepId);
+    const refs = (await this._indexedRefs()).filter((ref) => ref.effectiveEnabled);
+    disabledIds.push(...this._reconcileComponents(refs, preferKeepId));
     if (disabledIds.length > 0) await this.persist();
     return { changed: disabledIds.length > 0, disabledIds };
   }
@@ -1174,40 +1261,44 @@ export class SourceStore {
     };
   }
 
+  /** 单个冲突对（无冲突返回 null）：同时启用或已自动解决（一侧被禁用）的重合对。 */
+  _conflictPair(a, b) {
+    const result = this._compareRefs(a, b);
+    if (!result) return null;
+    const bothEnabled = a.effectiveEnabled && b.effectiveEnabled;
+    const aDisabled = a.conflictDisabled && !a.effectiveEnabled && b.effectiveEnabled;
+    const bDisabled = b.conflictDisabled && !b.effectiveEnabled && a.effectiveEnabled;
+    const resolved = result.fullDuplicate && !bothEnabled && (aDisabled || bDisabled);
+    if (!bothEnabled && !resolved) return null;
+    return {
+      id: a.id + '::' + b.id,
+      sourceA: this._describeConflictRef(a),
+      sourceB: this._describeConflictRef(b),
+      nameOverlap: result.nameOverlap,
+      versionOverlap: result.versionOverlap,
+      sharedNameCount: result.sharedNameCount,
+      sharedVersionCount: result.sharedVersionCount,
+      fullDuplicate: result.fullDuplicate,
+      active: bothEnabled && !resolved,
+      autoDisabledSourceId: resolved ? (aDisabled ? a.id : b.id) : null,
+    };
+  }
+
   /**
-   * 当前来源冲突报告（只读）：同时启用或已自动解决（一侧被禁用）的重合对。
+   * 当前来源冲突报告（只读）：仓库源/子仓库两两冲突，加上顶层订阅源的 list-vs-list 冲突。
    */
   async conflictReport() {
-    const refs = await this._indexedRefs();
     const conflicts = [];
-    for (let i = 0; i < refs.length; i += 1) {
-      for (let j = i + 1; j < refs.length; j += 1) {
-        const result = compareFingerprints(
-          this._fingerprintFor(refs[i].id, refs[i].index),
-          this._fingerprintFor(refs[j].id, refs[j].index),
-        );
-        if (!result) continue;
-        const a = refs[i];
-        const b = refs[j];
-        const bothEnabled = a.effectiveEnabled && b.effectiveEnabled;
-        const aDisabled = a.conflictDisabled && !a.effectiveEnabled && b.effectiveEnabled;
-        const bDisabled = b.conflictDisabled && !b.effectiveEnabled && a.effectiveEnabled;
-        const resolved = result.fullDuplicate && !bothEnabled && (aDisabled || bDisabled);
-        if (!bothEnabled && !resolved) continue;
-        conflicts.push({
-          id: a.id + '::' + b.id,
-          sourceA: this._describeConflictRef(a),
-          sourceB: this._describeConflictRef(b),
-          nameOverlap: result.nameOverlap,
-          versionOverlap: result.versionOverlap,
-          sharedNameCount: result.sharedNameCount,
-          sharedVersionCount: result.sharedVersionCount,
-          fullDuplicate: result.fullDuplicate,
-          active: bothEnabled && !resolved,
-          autoDisabledSourceId: resolved ? (aDisabled ? a.id : b.id) : null,
-        });
+    const collect = (refs) => {
+      for (let i = 0; i < refs.length; i += 1) {
+        for (let j = i + 1; j < refs.length; j += 1) {
+          const pair = this._conflictPair(refs[i], refs[j]);
+          if (pair) conflicts.push(pair);
+        }
       }
-    }
+    };
+    collect(await this._indexedRefs());
+    collect(await this._listRefs());
     return conflicts;
   }
 

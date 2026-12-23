@@ -30,6 +30,7 @@
       "maintainer_url": "./someone",
       "distributor": "someone",
       "distributor_url": "https://example.com/distributor",
+      "permissions": { "device": ["notifications"] },
       "releases": {
         "1.0.0": {
           "changelog": "更新说明",
@@ -40,7 +41,8 @@
         },
         "1.1.0": {
           "download_url": "https://github.com/<owner>/<repo>/tree/main/plugins/example-plugin",
-          "size": 13000
+          "size": 13000,
+          "permissions": { "host": ["navigation.read"] }
         }
       }
     }
@@ -62,20 +64,30 @@
 | 插件 | `icon_url` / `dark_icon_url` / `readme_url` / `bug_report_url` / `maintainer_url` / `distributor_url` | 否 | 非空 URL 字符串（可为相对路径）；`dark_icon_url` 为暗色主题图标，详情/卡片按当前明暗主题切换 |
 | 插件 | `preview_urls` | 否 | URL 字符串数组 |
 | 插件 | `maintainer` / `distributor` | 否 | 字符串 |
+| 插件 | `permissions` | 否 | 版本默认权限声明（见下节） |
 | 插件 | `releases` | 是 | 非空对象，键为 SemVer 版本 |
 | release | `download_url` | 是 | 非空 URL：直链 ZIP 或 GitHub 仓库链接（见下节） |
 | release | `changelog` / `updated_at` | 否 | 字符串 |
 | release | `sha256` | 条件 | 64 位十六进制；直链 ZIP 必填；GitHub 仓库链接可选（填写则校验归档字节） |
 | release | `size` | 否 | 非负整数 |
+| release | `permissions` | 否 | 覆盖插件级声明的权限声明（见下节） |
 
 ### 规则与兼容
 
 - 未知字段（包括飞牛专有字段 `platform`、`run_as`、`install_type`、`is_docker`、`service_port`、`os_min_version`、`os_max_version`、`packages`、`details_url` 等）被忽略，不报错。
 - 相对 URL（`icon_url`、`dark_icon_url`、`preview_urls`、`readme_url`、`bug_report_url`、`maintainer_url`、`distributor_url`、`download_url` 等）相对源地址解析：GitHub 仓库根 → raw 根；JSON / 清单直链 → 所在目录。
-- catalog / detail 对前端保持既有字段名（`name`、`displayName`、`description`、`categories`、`iconUrl`、`darkIconUrl`、`previewUrls`、`readmeUrl`、`bugReportUrl`、`maintainerUrl`、`distributorUrl`、`latestVersion`、`versions`、`installedVersion` 等），由后端映射；详情抽屉用这些字段展示维护者/发行者主页、README、问题反馈、项目主页与预览图。
+- catalog / detail 对前端保持既有字段名（`name`、`displayName`、`description`、`categories`、`iconUrl`、`darkIconUrl`、`previewUrls`、`readmeUrl`、`bugReportUrl`、`maintainerUrl`、`distributorUrl`、`latestVersion`、`versions`、`installedVersion` 等），由后端映射；详情模态框用这些字段展示维护者/发行者主页、README、问题反馈、项目主页与预览图。权限可在索引中声明，市场筛选与安装校验都使用它（见下节）。
 - `readme_url` 由后端按需拉取（`GET /api/plugin/:sourceId/:name/readme`），前端在详情 README 分区安全渲染 Markdown，不只作为外链；拉取受 512 KiB / 20s 上限与协议限制（见 [api-and-security.md](./api-and-security.md)）。
 - 类型错误、缺必填、非法插件名 / 版本 / URL 时，整个源标记为解析失败（`source-parse-failed`），源卡片显示原因。
 - **旧 camelCase 兼容**：存在 `schema_version` 或 `source_info` 即按当前格式解析，否则按旧格式解析（`schemaVersion: 1`、`sourceInfo`、`plugins.*.displayName|description|iconUrl|homepage|repoUrl`、`releases.*.package.downloadUrl|sha256|size|fileCount`、`minAppVersion` 等，旧格式 `package.sha256` 必填）。新格式为规范，新源只应使用新格式。
+
+### 权限声明（permissions）
+
+- 插件级 `permissions` 是该插件所有版本的默认声明，release 级 `permissions` 覆盖它；两者都缺失表示**未声明**（权限未知），声明 `{}` 或某域的空数组表示**明确无额外权限**。
+- 形状与现代 MiniApp `permissions` 对象一致：`agent`（仅 `run`）、`session`（仅 `read`）、`tool`（仅 `call`）、`device`（`microphone`/`camera`/`notifications`）、`host`（`navigation.read`）、`connector`（provider 匹配 `^[a-z0-9_-]{1,64}$`）；值为字符串数组，不允许重复项，允许空数组与空对象。
+- 严格校验：非对象（含 `null`、数组）、未知域或未知项都会使整个源解析失败（`source-parse-failed`，错误信息给出字段路径与原因），不会静默丢弃。
+- 市场权限筛选直接使用该声明（release 优先、插件级继承）；未声明时回退本机已安装审计。
+- 检查、预览、直接安装与下载到预览目录时会比较声明与实际包权限（按 `domain:item` 集合，旧 `*Access` 等价写法视为相同）：检查只提示 `permissions-mismatch` 警告，预览/安装/下载则拒绝（400 `permissions-mismatch`）；未声明时不做该校验。
 
 ## download_url：直链 ZIP 与 GitHub 仓库链接
 
@@ -131,6 +143,7 @@ https://codeload.github.com/<owner>/<repo>/zip/<encodeURIComponent(ref)>
 - **指标**：`应用名称重合` = 两源共同插件名相对各自插件名数的双向覆盖率较小值（向下取整为 0–100 整数，避免 99.x 显示成 100）；`同版本重合` 同理按 `name@latestVersion` 计算。任一侧无插件、或无共同插件名时不构成冲突。
 - **部分重合**：仅警告（源页冲突警告区与卡片提示），不改变启停状态，由用户结合来源信息自行判断。
 - **完全重合**：两项均为 100% 且插件名/版本集合精确相等时自动禁用一方（按连通分量协调：刷新时保留 `sources` 顺序靠前者；手动启用时保留被启用者 `preferKeepId`），并持久化到 `sources.json`，可随时手动切换。**添加新源**时若与已启用可见源完全重合，新源照常加入列表末尾并原样返回，但自动禁用（`enabled: false`、`conflictDisabled: true`）并持久化，顺序靠前的已有源保持启用；同 URL 重复添加仍视为刷新旧源，不新增列表项。
+- **顶层订阅源**：订阅源（`.txt` 仓库清单）之间同样参与冲突检测：冲突指纹为其全部子仓库缓存索引按插件聚合（同插件名跨子仓库合并 releases 后取最高版本；只读已缓存索引，缺失或拉取失败的子仓库忽略，与子项当前启停/冲突禁用无关）。指标与 `fullDuplicate` 判定同上：部分重合仅提示；完全重合时保留先添加的订阅源并自动禁用后添加的（手动启用切换语义与仓库源一致）。冲突对 `sourceA`/`sourceB` 的 `kind` 可为 `index`（独立仓库源）、`child`（订阅子仓库）或 `list`（顶层订阅源）。不新增订阅源与独立源/子仓库的顶层两两比较，其内容冲突仍由子仓库级检测与覆盖去重处理。
 - **订阅子仓库**：顶层源含 `conflictDisabled`，每个 child 含自身的 `enabled` 与 `conflictDisabled`；有效启用状态 = 父订阅源启用 && child 启用。child 启停只影响自身，父订阅源停用时子仓库整体不参与目录聚合；被禁用的子仓库不再覆盖同 URL 的独立源。
 
 ### 内置订阅源（builtin-repo-list）

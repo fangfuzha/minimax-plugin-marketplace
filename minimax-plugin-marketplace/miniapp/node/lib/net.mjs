@@ -132,12 +132,17 @@ export async function safeFetch(url, init = {}, { lookup = dnsLookup, maxRedirec
   } catch {
     throw new MarketplaceError(code, '地址不是合法 URL', 502);
   }
+  // 带凭据的请求绝不跟随重定向，避免把 Authorization 带到别的 origin。
+  const hasAuthorization = Object.keys(init.headers ?? {}).some((key) => key.toLowerCase() === 'authorization');
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     await assertPublicHttpTarget(current, { lookup, code });
     const response = await fetch(current.href, { ...init, redirect: 'manual' });
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
     const location = response.headers.get('location');
     await response.body?.cancel?.().catch(() => {});
+    if (hasAuthorization) {
+      throw new MarketplaceError(code, '带凭据的请求不允许重定向: ' + current.href, 502);
+    }
     if (!location) throw new MarketplaceError(code, '重定向缺少 Location: ' + current.href, 502);
     let next;
     try {
@@ -230,6 +235,8 @@ export function buildFetchPlans(url, { headers = {}, settings = null } = {}) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return [];
   const host = parsed.hostname.toLowerCase();
   const isGithub = isGithubNetworkHost(host);
+  // Token 只允许发往 GitHub API；raw/codeload/github.com 直连一律不带。
+  const isGithubApi = parsed.origin === 'https://api.github.com';
   const config = readSettings(settings) ?? {};
   const proxyBases = isGithub ? configuredProxyBases(config) : [];
   const token = typeof config.githubToken === 'string' ? config.githubToken : '';
@@ -249,7 +256,7 @@ export function buildFetchPlans(url, { headers = {}, settings = null } = {}) {
     plans.push({ url: proxyUrl, headers: proxyHeaders, viaProxy: true });
   }
   const directHeaders = { ...baseHeaders };
-  if (isGithub && token) {
+  if (isGithubApi && token) {
     for (const key of Object.keys(directHeaders)) {
       if (key.toLowerCase() === 'authorization') delete directHeaders[key];
     }

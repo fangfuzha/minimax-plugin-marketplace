@@ -1,8 +1,40 @@
 // Settings section: GitHub proxies (one URL per line) and token.
 import { ui, SCHEME_PREFIX } from '../../state.js';
 import { esc } from '../../dom.js';
+import { pickerHtml } from '../../picker.js';
 import { t, errorText } from '../../i18n/index.js';
 import { errorHtml, noticeHtml, placeholderHtml, placeholderErrorHtml } from './bits.js';
+
+var DOWNLOAD_METHOD_KEYS = {
+  auto: 'settings.network.downloadMethodAuto',
+  http: 'settings.network.downloadMethodHttp',
+  git: 'settings.network.downloadMethodGit',
+  gh: 'settings.network.downloadMethodGh'
+};
+var DOWNLOAD_METHODS = ['auto', 'http', 'git', 'gh'];
+
+function downloadMethodRowHtml(s) {
+  var raw = s ? s.downloadMethod : 'auto';
+  var current = DOWNLOAD_METHODS.indexOf(raw) !== -1 ? raw : 'auto';
+  var options = DOWNLOAD_METHODS.map(function (value) {
+    return { value: value, label: t(DOWNLOAD_METHOD_KEYS[value]) };
+  });
+  return '<div class="settings-row settings-row-stack">' +
+    '<label class="settings-label" id="settings-download-method-label">' + esc(t('settings.network.downloadMethodLabel')) + '</label>' +
+    pickerHtml({
+      id: 'settings-download-method',
+      options: options,
+      value: current,
+      open: ui.openPicker === 'settings-download-method',
+      ariaLabelledBy: 'settings-download-method-label',
+      focusKey: 'settings-download-method',
+      disabled: !!ui.settingsBusy.downloadMethod,
+      rootClass: 'settings-picker',
+      rootAttrs: 'data-setting-picker="downloadMethod"'
+    }) +
+    errorHtml('downloadMethod') +
+  '</div>';
+}
 
 function networkSectionHtml() {
   var s = ui.settingsData;
@@ -23,6 +55,8 @@ function networkSectionHtml() {
     var tokenPlaceholder = configured ? t('settings.network.tokenKeepPlaceholder') : t('settings.network.tokenPlaceholder');
     var proxyError = ui.settingsErrors.githubProxyUrls;
     body =
+      downloadMethodRowHtml(s) +
+      '<div class="settings-divider" aria-hidden="true"></div>' +
       '<div class="settings-row settings-row-stack">' +
         '<label class="settings-label" for="settings-github-proxies">' + esc(t('settings.network.proxyLabel')) + '</label>' +
         '<textarea id="settings-github-proxies" class="settings-input settings-textarea" rows="3" placeholder="' + esc(t('settings.network.proxyPlaceholder', { scheme: SCHEME_PREFIX })) + '" data-setting-input="githubProxyUrls" data-focus-key="settings-proxy" autocomplete="off" spellcheck="false" aria-invalid="' + (proxyError ? 'true' : 'false') + '">' + esc(proxyValue) + '</textarea>' +

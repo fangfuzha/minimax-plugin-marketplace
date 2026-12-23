@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { MARKER_FILENAME } from '../../minimax-plugin-marketplace/miniapp/node/lib/markers.mjs';
 import { parseZip } from '../../minimax-plugin-marketplace/miniapp/node/lib/zip.mjs';
-import { api, fixtures, state } from '../fixtures/marketplace-server.mjs';
+import { api, fixtures, installDirect, state } from '../fixtures/marketplace-server.mjs';
 
 test('github repo link packages: inspect and install from repository archives', async () => {
   const { httpBase, dataDir, pluginsDir } = state;
@@ -103,13 +103,7 @@ test('github repo link packages: inspect and install from repository archives', 
   assert.equal(inbox.body.marker.source.entryName, 'repo-plugin');
   assert.equal(inbox.body.marker.source.version, '1.0.0');
 
-  const direct = await api('POST', '/api/install', {
-    sourceId,
-    name: 'tree-plugin',
-    version: '0.9.0',
-    mode: 'direct',
-    confirm: 'tree-plugin',
-  });
+  const direct = await installDirect(sourceId, 'tree-plugin', '0.9.0');
   assert.equal(direct.status, 200, JSON.stringify(direct.body));
   const treeDir = join(pluginsDir, 'tree-plugin');
   assert.equal(direct.body.path, treeDir);

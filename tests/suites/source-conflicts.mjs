@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { api, state } from '../fixtures/marketplace-server.mjs';
+import { githubRawRoutes, routeBuffer } from '../fixtures/http.mjs';
 
 const BUILTIN_ID = 'builtin-repo-list';
 const BUILTIN_FILE = 'minimax-plugin-repo-list.txt';
@@ -240,5 +241,138 @@ test('repo list child sources: independent enable/disable and full-duplicate con
     await writeFile(listPath, '', 'utf8');
     await api('POST', '/api/sources/' + BUILTIN_ID + '/enable', { enabled: true });
     await api('POST', '/api/sources/' + BUILTIN_ID + '/refresh');
+  }
+});
+
+test('subscription list conflicts: aggregate fingerprint, full-duplicate auto disable and manual switch', async () => {
+  const created = [];
+  const addList = async (pathname, text) => {
+    routeBuffer(pathname, Buffer.from(text, 'utf8'), 'text/plain; charset=utf-8');
+    const res = await api('POST', '/api/sources', { url: state.httpBase + pathname });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    created.push(res.body.source.id);
+    return res.body.source;
+  };
+  const childIdOf = (source, repoUrl) => source.children.find((child) => child.repoUrl === repoUrl)?.id ?? null;
+  try {
+    const A = await addList('/lists/conflict-alpha-only.txt', 'https://github.com/acme/alpha-repo\n');
+    assert.equal(A.kind, 'list');
+    assert.equal(A.enabled, true);
+    assert.equal(A.conflictDisabled, false);
+    const alphaChildId = childIdOf(A, 'https://github.com/acme/alpha-repo');
+    assert.ok(alphaChildId);
+
+    // 不同 URL、相同内容：后添加的订阅源被自动禁用，先添加者保持启用。
+    const B = await addList('/lists/conflict-alpha-copy.txt', 'https://github.com/acme/alpha-repo\n');
+    assert.notEqual(B.id, A.id);
+    assert.equal(B.kind, 'list');
+    assert.equal(B.enabled, false, 'later fully-duplicate subscription list is auto disabled');
+    assert.equal(B.conflictDisabled, true);
+    const betaChildIdOfB = childIdOf(B, 'https://github.com/acme/alpha-repo');
+
+    let sources = await api('GET', '/api/sources');
+    assert.equal(sources.body.sources.find((source) => source.id === A.id).enabled, true);
+    const sourceB = sources.body.sources.find((source) => source.id === B.id);
+    assert.ok(sourceB, 'fully-duplicate subscription is kept in the list');
+    assert.equal(sourceB.enabled, false);
+    assert.equal(sourceB.conflictDisabled, true);
+    assert.equal(sources.body.sources[sources.body.sources.length - 1].id, B.id, 'new subscription stays at the end');
+
+    let conflict = findConflict(sources.body.conflicts, A.id, B.id);
+    assert.ok(conflict, JSON.stringify(sources.body.conflicts));
+    assert.equal(conflict.sourceA.kind, 'list');
+    assert.equal(conflict.sourceB.kind, 'list');
+    assert.equal(conflict.sourceA.parentSourceId, null);
+    assert.equal(conflict.sourceA.parentBuiltin, false);
+    assert.equal(conflict.nameOverlap, 100);
+    assert.equal(conflict.versionOverlap, 100);
+    assert.equal(conflict.fullDuplicate, true);
+    assert.equal(conflict.active, false);
+    assert.equal(conflict.autoDisabledSourceId, B.id);
+
+    let catalog = await api('GET', '/api/catalog');
+    let alphaItems = catalog.body.items.filter((item) => item.name === 'alpha-plugin');
+    assert.deepEqual(
+      alphaItems.map((item) => item.sourceId).filter((id) => id === alphaChildId || id === betaChildIdOfB),
+      [alphaChildId],
+      'only the enabled subscription contributes to the catalog',
+    );
+
+    // 部分重合：仅提示，不自动禁用。
+    const C = await addList('/lists/conflict-alpha-beta.txt', 'https://github.com/acme/alpha-repo\nhttps://github.com/acme/beta-repo\n');
+    assert.equal(C.enabled, true, 'partial overlap stays enabled');
+    sources = await api('GET', '/api/sources');
+    conflict = findConflict(sources.body.conflicts, A.id, C.id);
+    assert.ok(conflict, JSON.stringify(sources.body.conflicts));
+    assert.equal(conflict.fullDuplicate, false);
+    assert.equal(conflict.active, true);
+    assert.equal(conflict.nameOverlap, 50);
+    assert.equal(conflict.versionOverlap, 50);
+    assert.equal(conflict.autoDisabledSourceId, null);
+
+    // 与 C 相同内容（顺序不同）的 D 被自动禁用。
+    const D = await addList('/lists/conflict-alpha-beta-copy.txt', 'https://github.com/acme/beta-repo\nhttps://github.com/acme/alpha-repo\n');
+    assert.equal(D.enabled, false);
+    assert.equal(D.conflictDisabled, true);
+    sources = await api('GET', '/api/sources');
+    assert.equal(sources.body.sources.find((source) => source.id === C.id).enabled, true);
+    conflict = findConflict(sources.body.conflicts, C.id, D.id);
+    assert.ok(conflict, JSON.stringify(sources.body.conflicts));
+    assert.equal(conflict.fullDuplicate, true);
+    assert.equal(conflict.autoDisabledSourceId, D.id);
+    assert.equal(conflict.active, false);
+
+    // 无可用子仓库索引的订阅源不参与冲突。
+    const E = await addList('/lists/conflict-missing-only.txt', 'https://github.com/acme/missing-repo\n');
+    assert.equal(E.enabled, true);
+    sources = await api('GET', '/api/sources');
+    assert.equal(findConflict(sources.body.conflicts, A.id, E.id), undefined);
+
+    // 同一订阅源多子仓库含同名插件：合并 releases 后取最高版本参与聚合。
+    githubRawRoutes.set('/acme/alpha-repo-v2/HEAD/minimax-plugin-bazaar.json', {
+      status: 200,
+      body: JSON.stringify({
+        schema_version: '1',
+        source_info: { name: 'Alpha V2 仓库源', author: 'alpha' },
+        plugins: {
+          'alpha-plugin': {
+            display_name: 'Alpha Plugin',
+            desc: 'alpha v2',
+            categories: ['Tools'],
+            releases: { '2.0.0': { download_url: 'https://github.com/acme/alpha-repo' } },
+          },
+        },
+      }),
+    });
+    const F = await addList('/lists/conflict-alpha-two-repos.txt', 'https://github.com/acme/alpha-repo\nhttps://github.com/acme/alpha-repo-v2\n');
+    assert.equal(F.enabled, true);
+    sources = await api('GET', '/api/sources');
+    conflict = findConflict(sources.body.conflicts, A.id, F.id);
+    assert.ok(conflict, JSON.stringify(sources.body.conflicts));
+    assert.equal(conflict.nameOverlap, 100);
+    assert.equal(conflict.versionOverlap, 0, 'highest version across child repos is aggregated (2.0.0 vs 1.0.0)');
+    assert.equal(conflict.fullDuplicate, false);
+
+    // 手动启用完全重合的 B：B 优先，A 被自动禁用。
+    const enabledB = await api('POST', '/api/sources/' + encodeURIComponent(B.id) + '/enable', { enabled: true });
+    assert.equal(enabledB.status, 200, JSON.stringify(enabledB.body));
+    assert.equal(enabledB.body.source.enabled, true);
+    assert.equal(enabledB.body.source.conflictDisabled, false);
+    sources = await api('GET', '/api/sources');
+    const disabledA = sources.body.sources.find((source) => source.id === A.id);
+    assert.equal(disabledA.enabled, false);
+    assert.equal(disabledA.conflictDisabled, true);
+    conflict = findConflict(sources.body.conflicts, A.id, B.id);
+    assert.ok(conflict);
+    assert.equal(conflict.autoDisabledSourceId, A.id);
+    catalog = await api('GET', '/api/catalog');
+    assert.ok(
+      catalog.body.items.some((item) => item.name === 'alpha-plugin' && item.sourceId === betaChildIdOfB),
+      'catalog switches to the manually enabled subscription child',
+    );
+  } finally {
+    for (const id of created) {
+      await api('DELETE', '/api/sources/' + encodeURIComponent(id));
+    }
   }
 });

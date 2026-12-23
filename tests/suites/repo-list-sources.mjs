@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { MARKER_FILENAME } from '../../minimax-plugin-marketplace/miniapp/node/lib/markers.mjs';
-import { api, fixtures, state } from '../fixtures/marketplace-server.mjs';
+import { api, fixtures, installDirect, state } from '../fixtures/marketplace-server.mjs';
 import { githubRawFetchCounts, listFetchCounts } from '../fixtures/http.mjs';
 
 test('repo list subscription: children, isolation, filters, child operations, refresh/toggle/delete', async () => {
@@ -110,13 +110,7 @@ test('repo list subscription: children, isolation, filters, child operations, re
   assert.equal(childInspect.body.manifest.name, 'alpha-plugin');
   assert.equal(childInspect.body.archiveSha256, fixtures.alphaZip.sha256);
 
-  const childInstall = await api('POST', '/api/install', {
-    sourceId: alphaChild.id,
-    name: 'alpha-plugin',
-    version: '1.0.0',
-    mode: 'direct',
-    confirm: 'alpha-plugin',
-  });
+  const childInstall = await installDirect(alphaChild.id, 'alpha-plugin', '1.0.0');
   assert.equal(childInstall.status, 200, JSON.stringify(childInstall.body));
   const childMarker = JSON.parse(await readFile(join(pluginsDir, 'alpha-plugin', MARKER_FILENAME), 'utf8'));
   assert.deepEqual(childMarker.source, {

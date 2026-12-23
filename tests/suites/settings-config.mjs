@@ -16,6 +16,8 @@ async function resetSettings() {
     autoCleanDownloads: false,
     autoSyncIntervalMinutes: 0,
     autoUpdateInstalled: true,
+    maxBackupsPerPlugin: 5,
+    downloadMethod: 'auto',
     selfUpdateEnabled: false,
   });
   assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -33,6 +35,8 @@ test('settings: defaults, about metadata and open-repo opener', async () => {
     autoCleanDownloads: false,
     autoSyncIntervalMinutes: 0,
     autoUpdateInstalled: true,
+    maxBackupsPerPlugin: 5,
+    downloadMethod: 'auto',
     selfUpdateEnabled: false,
     selfUpdateUrl: REPO_URL,
   });
@@ -238,6 +242,12 @@ test('settings: validation, partial updates, token masking and clearing', async 
     [{ autoSyncIntervalMinutes: 10081 }, 'invalid-sync-interval'],
     [{ autoSyncIntervalMinutes: 1.5 }, 'invalid-sync-interval'],
     [{ autoSyncIntervalMinutes: '30' }, 'invalid-sync-interval'],
+    [{ maxBackupsPerPlugin: 0 }, 'invalid-settings'],
+    [{ maxBackupsPerPlugin: 21 }, 'invalid-settings'],
+    [{ maxBackupsPerPlugin: 1.5 }, 'invalid-settings'],
+    [{ maxBackupsPerPlugin: '5' }, 'invalid-settings'],
+    [{ downloadMethod: 'ftp' }, 'invalid-settings'],
+    [{ downloadMethod: 1 }, 'invalid-settings'],
   ]) {
     const bad = await api('POST', '/api/settings', body);
     assert.equal(bad.status, 400, JSON.stringify(body));
@@ -266,6 +276,21 @@ test('settings: validation, partial updates, token masking and clearing', async 
   const emptyUrl = await api('POST', '/api/settings', { selfUpdateUrl: '' });
   assert.equal(emptyUrl.status, 200);
   assert.equal(emptyUrl.body.settings.selfUpdateUrl, REPO_URL, 'empty selfUpdateUrl is ignored');
+  const maxBackups = await api('POST', '/api/settings', { maxBackupsPerPlugin: 20 });
+  assert.equal(maxBackups.status, 200, JSON.stringify(maxBackups.body));
+  assert.equal(maxBackups.body.settings.maxBackupsPerPlugin, 20);
+  const storedMaxBackups = JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8'));
+  assert.equal(storedMaxBackups.maxBackupsPerPlugin, 20);
+  const downloadMethod = await api('POST', '/api/settings', { downloadMethod: 'git' });
+  assert.equal(downloadMethod.status, 200, JSON.stringify(downloadMethod.body));
+  assert.equal(downloadMethod.body.settings.downloadMethod, 'git');
+  const storedDownloadMethod = JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8'));
+  assert.equal(storedDownloadMethod.downloadMethod, 'git');
+  const ghDownloadMethod = await api('POST', '/api/settings', { downloadMethod: 'gh' });
+  assert.equal(ghDownloadMethod.status, 200, JSON.stringify(ghDownloadMethod.body));
+  assert.equal(ghDownloadMethod.body.settings.downloadMethod, 'gh');
+  const storedGhDownloadMethod = JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8'));
+  assert.equal(storedGhDownloadMethod.downloadMethod, 'gh', 'gh download method persists');
   const zeroInterval = await api('POST', '/api/settings', { autoSyncIntervalMinutes: 0 });
   assert.equal(zeroInterval.status, 200);
   assert.equal(zeroInterval.body.settings.autoSyncIntervalMinutes, 0);
@@ -282,6 +307,8 @@ test('settings: validation, partial updates, token masking and clearing', async 
     autoCleanDownloads: false,
     autoSyncIntervalMinutes: 0,
     autoUpdateInstalled: true,
+    maxBackupsPerPlugin: 5,
+    downloadMethod: 'auto',
     selfUpdateEnabled: false,
     selfUpdateUrl: REPO_URL,
   });
@@ -294,6 +321,12 @@ test('settings store: corrupt or missing file falls back to defaults and writes 
     assert.deepEqual(await store.load(), defaultSettings(), 'missing file yields defaults');
     await writeFile(join(tempRoot, 'settings.json'), '{ broken json', 'utf8');
     assert.deepEqual(await store.load(), defaultSettings(), 'corrupt file yields defaults');
+    await writeFile(join(tempRoot, 'settings.json'), JSON.stringify({ downloadMethod: 'nope' }), 'utf8');
+    assert.equal((await store.load()).downloadMethod, 'auto', 'invalid stored download method falls back to auto');
+    await writeFile(join(tempRoot, 'settings.json'), JSON.stringify({ downloadMethod: 'http' }), 'utf8');
+    assert.equal((await store.load()).downloadMethod, 'http', 'valid stored download method is kept');
+    await writeFile(join(tempRoot, 'settings.json'), JSON.stringify({ downloadMethod: 'gh' }), 'utf8');
+    assert.equal((await store.load()).downloadMethod, 'gh', 'stored gh download method is kept');
     // Legacy single-proxy file migrates into the array field without throwing.
     await writeFile(
       join(tempRoot, 'settings.json'),

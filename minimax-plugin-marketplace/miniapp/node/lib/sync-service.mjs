@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { MarketplaceError } from './errors.mjs';
 import { scanInstalledPlugins } from './installed.mjs';
 import { readJsonFile, writeJsonAtomic } from './json-file.mjs';
-import { updatePackage } from './packages-install.mjs';
+import { autoUpdatePackage } from './packages-install.mjs';
 import { logErrorCode, logEvent } from './log-service.mjs';
 import { clearDownloadsDir } from './storage.mjs';
 
@@ -20,10 +20,13 @@ export class SyncService {
     pluginsDir,
     pluginRoot,
     settingsStore,
+    coordination = null,
     logs = null,
     logger = null,
     signal = null,
     timers = DEFAULT_TIMERS,
+    gitDownloader = null,
+    ghDownloader = null,
   } = {}) {
     this.store = store;
     this.logs = logs;
@@ -31,8 +34,11 @@ export class SyncService {
     this.pluginsDir = pluginsDir;
     this.pluginRoot = pluginRoot;
     this.settingsStore = settingsStore;
+    this.coordination = coordination;
     this.logger = logger;
     this.timers = timers;
+    this.gitDownloader = gitDownloader;
+    this.ghDownloader = ghDownloader;
     this.statePath = join(dataDir, 'sync-state.json');
     this.lastSyncAt = null;
     this.lastResult = null;
@@ -180,7 +186,7 @@ export class SyncService {
       if (settings.autoUpdateInstalled === true) {
         let installed = [];
         try {
-          installed = await scanInstalledPlugins(this.pluginsDir, { store: this.store });
+          installed = await scanInstalledPlugins(this.pluginsDir, { store: this.store, dataDir: this.dataDir });
         } catch (err) {
           errors.push({
             code: 'installed-scan-failed',
@@ -194,13 +200,16 @@ export class SyncService {
           const entryName = item.marker?.source?.entryName ?? '';
           if (!sourceId || !entryName) continue;
           try {
-            const result = await updatePackage({
+            const result = await autoUpdatePackage({
               store: this.store,
               dataDir: this.dataDir,
               pluginsDir: this.pluginsDir,
+              coordination: this.coordination,
               name: item.name,
               signal: this._abort.signal,
               settings: this.settingsStore,
+              gitDownloader: this.gitDownloader,
+              ghDownloader: this.ghDownloader,
             });
             if (result?.updated === true) {
               updatedPlugins.push({

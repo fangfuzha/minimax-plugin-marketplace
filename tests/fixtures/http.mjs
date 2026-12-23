@@ -9,6 +9,8 @@ export const listFetchCounts = {};
 export const newIndexFetchCounts = {};
 export const githubRawFetchCounts = {};
 export const githubRawRequests = [];
+export const githubApiRequests = [];
+export const codeloadRequests = [];
 
 export function routeJson(pathname, doc) {
   routes.set(pathname, (req, res) => {
@@ -85,6 +87,7 @@ export function installGithubFetchInterception() {
       });
     }
     if (parsed && parsed.hostname === 'api.github.com') {
+      githubApiRequests.push({ url: rawUrl, pathname: parsed.pathname, headers: init?.headers ?? {} });
       const entry = githubApiRoutes.get(parsed.pathname);
       if (!entry) return new Response('not found', { status: 404 });
       return new Response(entry.body, {
@@ -93,6 +96,7 @@ export function installGithubFetchInterception() {
       });
     }
     if (parsed && parsed.hostname === 'codeload.github.com') {
+      codeloadRequests.push({ url: rawUrl, pathname: parsed.pathname, headers: init?.headers ?? {} });
       const buf = codeloadArchives.get(parsed.pathname);
       if (!buf) return new Response('not found', { status: 404 });
       return new Response(buf, {

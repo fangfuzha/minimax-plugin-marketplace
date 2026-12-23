@@ -45,6 +45,7 @@ test('client UI ships modular bilingual assets, settings language control and no
   const tokensCss = get('css/tokens.css');
   const layoutCss = get('css/layout.css');
   const componentsCss = get('css/components.css');
+  const baseCss = get('css/base.css');
 
   // Split structure: HTML skeleton only, CSS and ES modules loaded from /marketplace/...
   assert.ok(html.includes('<script type="module" src="/marketplace/js/main.js"></script>'), 'module entry script present');
@@ -83,7 +84,8 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.ok(!html.includes('id="statusbar"') && !html.includes('statusbar-text') && !html.includes('dismiss-status'), 'persistent statusbar and dismiss button removed');
   assert.ok(/id="toast-layer"[^>]*role="status"[^>]*aria-live="polite"/.test(html) && /id="toast"[^>]*\bhidden\b/.test(html) && html.includes('id="toast-text"'), 'top-right toast layer present and initially hidden');
   assert.ok(html.includes('id="confirm-dialog"') && html.includes('role="alertdialog"'), 'confirmation alert dialog present');
-  assert.ok(html.includes('id="market-search"') && html.includes('id="market-category"') && html.includes('id="market-source"'), 'market search and filters present');
+  assert.ok(html.includes('id="market-search"') && html.includes('id="market-category"') && html.includes('id="market-source"') && html.includes('id="market-permission"') && html.includes('id="market-permission-menu"'), 'market search and filters present');
+  assert.ok(html.includes('data-i18n-aria-label="market.filterPermission"') && html.includes('data-i18n="market.allPermissions"'), 'market permission picker is localised and accessible');
   // v1.19: logs/settings are sidebar nav tabs rendered as main content pages (no modal layers, no sidebar footer).
   const navOrder = ['tab-market', 'tab-installed', 'tab-sources', 'tab-logs', 'tab-settings'].map((id) => html.indexOf('id="' + id + '"'));
   assert.ok(navOrder.every((idx, i) => idx > -1 && (i === 0 || idx > navOrder[i - 1])), 'sidebar nav order is market/installed/sources/logs/settings');
@@ -179,7 +181,9 @@ test('client UI ships modular bilingual assets, settings language control and no
   const themeJs = get('js/theme.js');
   const settingsJs = get('js/views/settings.js');
   const pickerJs = get('js/color-picker.js');
+  const sliderJs = get('js/slider.js');
   const mainJs = get('js/main.js');
+  const scrollbarJs = get('js/scrollbar.js');
   const modelsJs = get('js/models.js');
   const domJs = get('js/dom.js');
   const drawerJs = get('js/views/drawer.js');
@@ -201,7 +205,10 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.ok(mainJs.includes("'toggle-picker'") && mainJs.includes("'pick-option'") && mainJs.includes('handlePickerKey') && !mainJs.includes("$('market-category').addEventListener('change'") && !mainJs.includes('data-setting-select'), 'main dispatches picker actions and drops native select handlers');
   assert.ok(/\.picker-menu\s*\{[^}]*border-radius:\s*9px/.test(componentsCss) && /\.picker-option\s*\{[^}]*border-radius:\s*6px/.test(componentsCss) && componentsCss.includes('.picker-menu[hidden]'), 'picker menu and options use rounded styles');
   assert.ok(drawerJs.includes("iconHtml(detail ? detail.iconUrl : '', title, detail ? detail.darkIconUrl : '')"), 'drawer header renders the dark icon when available');
-  assert.ok(drawerJs.includes("var DRAWER_TABS = ['overview', 'readme', 'versions', 'package', 'install']") && drawerJs.includes('data-action="set-drawer-tab"') && drawerJs.includes('role="tablist"') && drawerJs.includes('drawer-pane-'), 'drawer has internal tab navigation and panes');
+  assert.ok(drawerJs.includes("var DRAWER_TABS = ['install', 'readme', 'package']") && drawerJs.includes('data-action="set-drawer-tab"') && drawerJs.includes('role="tablist"') && drawerJs.includes('drawer-pane-'), 'drawer has install/readme/package tab navigation and panes');
+  assert.ok(drawerJs.includes("tab: 'install'") && drawerJs.includes('function normalizeDrawerTab') && drawerJs.includes("if (tab === 'readme' && !hasReadme) return 'install';") && drawerJs.includes("if (DRAWER_TABS.indexOf(tab) === -1) return 'install';"), 'drawer defaults to the install tab and normalizes legacy tab values');
+  assert.ok(drawerJs.includes('class="drawer-overview"') && drawerJs.includes("t('detail.tabOverview')") && !drawerJs.includes("paneHtml('overview'") && !drawerJs.includes("paneHtml('versions'"), 'overview renders above the navigation instead of as a pane');
+  assert.ok(drawerJs.includes("paneHtml('install'") && drawerJs.includes('versionSectionHtml(d, detail, versions, entry, installedVersion)') && drawerJs.includes('data-action="install-inbox"') && drawerJs.includes('data-action="install-direct"'), 'install pane merges the version section with the install actions');
   assert.ok(drawerJs.includes('function setDrawerTab') && drawerJs.includes('function versionPickerHtml') && drawerJs.includes('pickerHtml({') && drawerJs.includes("id: 'version-select'") && drawerJs.includes("menuId: 'version-menu'") && drawerJs.includes('data-action="pick-option"') && drawerJs.includes('data-picker-id="version-select"') && drawerJs.includes("focusKey: 'version-select'") && drawerJs.includes('versionPills('), 'drawer version picker reuses the shared picker with latest/installed marks');
   assert.ok(!drawerJs.includes('toggle-version-menu') && !drawerJs.includes('select-version') && !drawerJs.includes('versionMenuOpen') && !drawerJs.includes('<select id="version-select"'), 'drawer no longer renders a native or standalone version menu');
   assert.ok(drawerJs.includes('function openDetailUrl') && drawerJs.includes("apiFetch('/api/open-url'") && drawerJs.includes("setStatus('status.openLinkFailed'"), 'drawer opens metadata links through the validated API');
@@ -224,17 +231,32 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.ok(markdownJs.includes('export function renderMarkdown') && markdownJs.includes('function escapeHtml') && markdownJs.includes('SAFE_PROTOCOLS') && markdownJs.includes("'http:'") && markdownJs.includes("'https:'"), 'markdown renderer is exported and limited to http(s)');
   assert.ok(drawerJs.includes('function readmePaneHtml') && drawerJs.includes('async function loadReadme') && drawerJs.includes('data-action="retry-readme"') && drawerJs.includes('renderMarkdown(') && drawerJs.includes("readme: 'detail.tabReadme'"), 'drawer renders a README pane backed by the markdown renderer');
   assert.ok(drawerJs.includes("DRAWER_TABS.filter(function (id) { return id !== 'readme' || hasReadme; })") && drawerJs.includes('if (detail.readmeUrl) loadReadme(d);'), 'README tab is conditional on readmeUrl and prefetched with the detail');
-  assert.ok(mainJs.includes("action === 'retry-readme'") && mainJs.includes("querySelectorAll('[data-drawer-tab]')"), 'main dispatches README retry and follows the rendered drawer tab order');
+  assert.ok(mainJs.includes("action === 'retry-readme'") && mainJs.includes("querySelectorAll('.drawer-nav [data-drawer-tab]')"), 'main dispatches README retry and follows the rendered drawer tab order');
   assert.ok(zhSource.includes('"detail.tabReadme"') && enSource.includes('"detail.tabReadme"') && zhSource.includes('"detail.viewReadme"') && enSource.includes('"detail.viewReadme"'), 'README tab labels exist in both dictionaries');
-  assert.ok(viewsCss.includes('.markdown-body') && viewsCss.includes('.md-pre') && viewsCss.includes('.md-img'), 'README markdown typography styles present');
+  assert.ok(viewsCss.includes('.markdown-body') && viewsCss.includes('.md-pre') && viewsCss.includes('.md-img') && viewsCss.includes('.md-table-wrap') && viewsCss.includes('.md-th') && viewsCss.includes('.md-align-center'), 'README markdown typography styles present');
   // v1.28.1：根因在导航栏而非内容区。overflow-x: auto 会使 overflow-y 计算为 auto，
   // 旧的下划线 ::after bottom: -1px 超出按钮底部（drawer-nav padding-bottom 为 0），
   // 导致 nav.drawer-nav 出现多余纵向滚动条。
   assert.ok(/\.drawer-nav\s*\{[^}]*overflow-x:\s*auto[^}]*overflow-y:\s*hidden[^}]*scrollbar-width:\s*none[^}]*-ms-overflow-style:\s*none[^}]*\}/.test(viewsCss) && viewsCss.includes('.drawer-nav::-webkit-scrollbar { display: none; width: 0; height: 0; }'), 'drawer nav scrolls horizontally only and hides its own scrollbar');
   assert.ok(/\.drawer-nav-item\[aria-selected='true'\]::after\s*\{[^}]*bottom:\s*0;/.test(viewsCss) && !/\.drawer-nav[\s\S]{0,400}?bottom:\s*-1px/.test(viewsCss), 'selected tab underline stays inside the button without vertical overflow');
-  assert.ok(/\.drawer-body\s*\{[^}]*overflow-y:\s*auto;/.test(viewsCss) && !/\.drawer-body\s*\{[^}]*scrollbar-width:\s*none/.test(viewsCss) && !viewsCss.includes('.drawer-body::-webkit-scrollbar'), 'drawer body keeps its native scrollbar');
+  assert.ok(/\.drawer-body\s*\{[^}]*overflow-y:\s*auto;/.test(viewsCss) && !/\.drawer-body\s*\{[^}]*scrollbar-width:\s*none/.test(viewsCss) && !viewsCss.includes('.drawer-body::-webkit-scrollbar'), 'drawer body keeps overflow-y: auto without its own scrollbar rules (native scrollbars hidden globally)');
+  assert.ok(/\.drawer-content\s*\{[^}]*overflow-y:\s*auto/.test(viewsCss) && /\.drawer-overview\s*\{/.test(viewsCss) && /\.drawer-nav\s*\{[^}]*position:\s*sticky/.test(viewsCss), 'drawer content scrolls the overview and panes with a sticky tab bar');
+  assert.ok(/\.drawer-layer\s*\{[^}]*align-items:\s*center[^}]*justify-content:\s*center/.test(viewsCss) && !/\.drawer-layer\s*\{[^}]*justify-content:\s*flex-end/.test(viewsCss), 'detail modal centers in the viewport instead of sliding in from the right');
+  assert.ok(/\.drawer\s*\{[^}]*height:\s*min\(820px,\s*calc\(100vh - 48px\)\);[^}]*height:\s*min\(820px,\s*calc\(100dvh - 48px\)\);/.test(viewsCss) && !/\.drawer\s*\{[^}]*max-height:/.test(viewsCss) && /\.drawer\s*\{[^}]*border-radius:\s*14px/.test(viewsCss) && viewsCss.includes('@keyframes marketplace-modal-in') && !viewsCss.includes('marketplace-drawer-in'), 'detail modal is a rounded, fixed-height card with the modal entrance animation');
+  assert.ok(viewsCss.includes('.drawer-layer { padding: 12px; }') && /@media \(max-width: 760px\)[\s\S]*?\.drawer\s*\{[^}]*height:\s*calc\(100vh - 24px\);[^}]*height:\s*calc\(100dvh - 24px\);/.test(viewsCss) && /@media \(max-width: 480px\)[\s\S]*?\.drawer\s*\{[^}]*height:\s*calc\(100vh - 16px\);[^}]*height:\s*calc\(100dvh - 16px\);/.test(viewsCss) && viewsCss.includes('.drawer-layer { padding: 8px; }') && viewsCss.includes('@media (prefers-reduced-motion: reduce)') && !layoutCss.includes('.drawer-layer { padding: 12px; }') && !layoutCss.includes('.drawer { width: 100%; border-left: none; }'), 'responsive detail modal rules live in views.css so they win the cascade');
   assert.ok(/\.picker-menu\s*\{[^}]*max-height:\s*280px[^}]*overflow-y:\s*auto;/.test(componentsCss) && componentsCss.includes(".picker-menu[data-align='end']") && componentsCss.includes(".picker-menu[data-flip='up']") && /\.version-picker \.picker-menu\s*\{[^}]*position:\s*static/.test(viewsCss) && !/\.version-menu\s*\{/.test(viewsCss) && !viewsCss.includes('.version-menu::-webkit-scrollbar'), 'version menu reuses the shared picker scroll styles and stays in flow');
-  assert.ok(/\.content\s*\{[^}]*scrollbar-width:\s*thin[^}]*scrollbar-color:\s*var\(--mcode-scroll-thumb\)\s*transparent/.test(layoutCss) && layoutCss.includes('.content::-webkit-scrollbar { width: 10px; }') && layoutCss.includes('.content::-webkit-scrollbar-thumb'), 'main content keeps its custom thin scrollbar styling');
+  assert.ok(/\.content\s*\{[^}]*overflow-y:\s*auto;/.test(layoutCss), 'main content keeps vertical scrolling');
+  assert.ok(!layoutCss.includes('scrollbar-width: thin') && !layoutCss.includes('.content::-webkit-scrollbar'), 'main content no longer styles its own scrollbar');
+  assert.ok(!viewsCss.includes('scrollbar-width: thin') && !viewsCss.includes('scrollbar-color'), 'markdown overflow areas no longer style their own scrollbar');
+  assert.ok(baseCss.includes('scrollbar-width: none') && baseCss.includes('-ms-overflow-style: none') && baseCss.includes('*::-webkit-scrollbar'), 'base stylesheet globally hides native scrollbars');
+  for (const marker of ['computeScrollThumb', 'initCustomScrollbars', 'pointermove', "'wheel'", "'scroll'", 'HIDE_DELAY_MS', 'getBoundingClientRect', 'overflowY', 'overflowX', 'custom-scrollbar-thumb', 'isConnected']) {
+    assert.ok(scrollbarJs.includes(marker), 'scrollbar module handles: ' + marker);
+  }
+  assert.ok(mainJs.includes("from './scrollbar.js'") && mainJs.includes('initCustomScrollbars()'), 'main.js wires the custom scrollbar initializer');
+  assert.ok(componentsCss.includes('.custom-scrollbar-layer') && componentsCss.includes('z-index: 55'), 'scrollbar layer floats above modals and pickers');
+  assert.ok(componentsCss.includes('.custom-scrollbar-thumb {') && componentsCss.includes('.custom-scrollbar-thumb.is-visible { opacity: 1; }'), 'thumb fades in when visible');
+  assert.ok(/\.custom-scrollbar-thumb-vertical\s*\{[^}]*width:\s*4px/.test(componentsCss) && /\.custom-scrollbar-thumb-horizontal\s*\{[^}]*height:\s*4px/.test(componentsCss), 'thumbs are four pixels thick per axis');
+  assert.ok(/\.custom-scrollbar-thumb\s*\{[^}]*opacity:\s*0[^}]*transition:\s*opacity/.test(componentsCss) && /\.custom-scrollbar-thumb\s*\{[^}]*pointer-events:\s*none/.test(componentsCss), 'thumbs start hidden, animate opacity and ignore pointer events');
   const networkSectionJs = get('js/views/settings/network-section.js');
   const syncSectionJs = get('js/views/settings/sync-section.js');
   const settingsBitsJs = get('js/views/settings/bits.js');
@@ -264,12 +286,16 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.ok(settingsJs.includes("from '../color-picker.js'") && settingsJs.includes('openColorPicker'), 'settings opens the custom color picker sheet');
   assert.ok(!settingsJs.includes('type="color"') && !settingsJs.includes('accent-custom-input') && !settingsJs.includes('background-custom-input') && !settingsJs.includes('reset-background') && !settingsJs.includes('accent-custom-value') && !settingsJs.includes('background-custom-value'), 'native color inputs and legacy color rows removed from settings');
   assert.ok(html.includes('id="color-picker-layer"') && html.includes('id="color-picker-dialog"') && html.includes('aria-modal="true"') && html.includes('aria-labelledby="color-picker-title"'), 'custom color picker dialog layer present');
-  assert.ok(pickerJs.includes('role="slider"') && pickerJs.includes('type="range"') && pickerJs.includes('pointerdown') && pickerJs.includes('setPointerCapture') && pickerJs.includes('pointermove') && pickerJs.includes('pointerup'), 'custom color picker supports 2D pointer drag and keyboard range controls');
+  assert.ok(sliderJs.includes('role="slider"') && sliderJs.includes('aria-valuenow') && sliderJs.includes('aria-valuetext') && sliderJs.includes('slider-thumb') && sliderJs.includes('pointerdown') && sliderJs.includes('setPointerCapture') && sliderJs.includes('pointermove') && sliderJs.includes('pointerup') && sliderJs.includes('ArrowRight') && sliderJs.includes('Home') && sliderJs.includes('End'), 'slider module renders a custom role=slider track with pointer capture and keyboard steps');
+  assert.ok(!sliderJs.includes('type="range"'), 'slider module never renders a native range input');
+  assert.ok(pickerJs.includes('role="slider"') && pickerJs.includes('sliderHtml(') && pickerJs.includes('wireSlider(') && pickerJs.includes('updateSlider(') && pickerJs.includes('colorPicker.hueValue') && pickerJs.includes('pointerdown') && pickerJs.includes('setPointerCapture') && pickerJs.includes('pointermove') && pickerJs.includes('pointerup'), 'custom color picker keeps 2D pointer drag and reuses the custom slider for hue');
+  assert.ok(!pickerJs.includes('type="range"'), 'color picker no longer renders a native range input');
   assert.ok(pickerJs.includes('colorPicker.invalidHex') && pickerJs.includes('aria-invalid') && pickerJs.includes('confirmColorPicker') && pickerJs.includes('cancelColorPicker') && pickerJs.includes('handleColorPickerKey'), 'custom color picker validates hex, confirms/cancels and manages keyboard');
   assert.ok(mainJs.indexOf('isColorPickerOpen()') > -1 && mainJs.indexOf('isColorPickerOpen()') < mainJs.indexOf('if (confirmKind())'), 'global keydown handles color picker before confirm');
   assert.ok(mainJs.indexOf('if (confirmKind())') < mainJs.indexOf('if (state.tab === \'settings\' && handleSettingsRadioKey(event))') && mainJs.indexOf('if (state.tab === \'settings\' && handleSettingsRadioKey(event))') < mainJs.indexOf('if (!state.drawer) return;'), 'global keydown handles confirm before drawer and settings radio keys');
   assert.ok(!mainJs.includes('ui.settingsOpen') && !mainJs.includes('ui.logsOpen') && !mainJs.includes('settings-dialog') && !mainJs.includes('logs-dialog'), 'settings/logs modal traps removed from main.js');
-  assert.ok(componentsCss.includes('.color-picker-dialog') && componentsCss.includes('.picker-sv') && componentsCss.includes('.picker-hue') && componentsCss.includes('.picker-sv-thumb'), 'custom color picker styles present');
+  assert.ok(componentsCss.includes('.color-picker-dialog') && componentsCss.includes('.picker-sv') && componentsCss.includes('.picker-hue') && componentsCss.includes('.picker-sv-thumb') && componentsCss.includes('.slider') && componentsCss.includes('.slider-thumb'), 'custom color picker and slider styles present');
+  assert.ok(!componentsCss.includes('::-webkit-slider-thumb') && !componentsCss.includes('::-moz-range-thumb'), 'native range thumb styles removed');
   assert.ok(!/\.color-input|\.color-reset-btn|\.color-value|\.color-row/.test(componentsCss), 'legacy native color input styles removed');
   assert.ok(!settingsJs.includes('settings-hint') && !settingsJs.includes('aria-describedby'), 'settings panel renders no explanatory hint paragraphs');
   assert.ok(!componentsCss.includes('.settings-hint'), 'unused settings hint style removed');
@@ -327,17 +353,25 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.ok(/@media \(max-width: 760px\)[\s\S]*?\.logs-search-input \{ flex: 1 1 100%/.test(componentsCss), 'narrow logs layout gives the search field its own row');
   assert.ok(!componentsCss.includes('max-width: 840px') && /\.panel-settings, \.panel-logs \{[^}]*max-width: none;/.test(componentsCss) && /\.settings-group \{[^}]*min-width: 0;/.test(componentsCss), 'settings and logs pages fill the available content width');
   assert.ok(/@media \(min-width: 1024px\)[\s\S]*\.settings-nav \{ align-self: flex-start;/.test(componentsCss) && /@media \(min-width: 1024px\)[\s\S]*\.settings-pane\[data-settings-pane='appearance'\] \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/.test(componentsCss), 'wide settings layout keeps the nav compact and shows the appearance pane in two columns');
-  assert.ok(/@media \(min-width: 1024px\)[\s\S]*\.log-entry \{[^}]*grid-template-areas: "head message" "head meta";/.test(componentsCss) && /@media \(min-width: 1024px\)[\s\S]*\.log-entry-head \{[^}]*grid-area: head;/.test(componentsCss) && /@media \(min-width: 1024px\)[\s\S]*\.logs-search-input \{ max-width: 420px; \}/.test(componentsCss), 'wide logs layout puts metadata beside the message and caps the search field');
+  assert.ok(/@media \(min-width: 1024px\)[\s\S]*\.logs-search-input \{ max-width: 420px; \}/.test(componentsCss), 'wide logs layout caps the search field');
+  assert.ok(!/@media \(min-width: 1024px\)[\s\S]*\.log-entry \{[^}]*grid-template-areas/.test(componentsCss), 'wide logs layout no longer forces a fixed six-column grid');
+  assert.ok(/\.log-flow \{[^}]*display: flex;[^}]*flex-wrap: wrap;/.test(componentsCss), 'log flow wraps the whole meta block onto its own line when it does not fit');
+  assert.ok(/\.log-meta \{[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/.test(componentsCss) && !componentsCss.includes('.log-meta-item'), 'meta ellipsizes as one block instead of per-item shrinkable wrappers');
+  assert.ok(/\.log-copy-btn \{[^}]*flex: 0 0 auto;/.test(componentsCss), 'copy button stays fixed at the right edge');
+  assert.ok(/\.installed-list \{[^}]*display: grid;[^}]*grid-template-columns: repeat\(auto-fill, minmax\(250px, 1fr\)\)/.test(viewsCss), 'installed page uses a responsive card grid');
+  assert.ok(viewsCss.includes('.installed-card') && !viewsCss.includes('.installed-row'), 'installed cards use their own card class');
   assert.ok(!componentsCss.includes('.logs-layer') && !componentsCss.includes('.logs-dialog') && !componentsCss.includes('.settings-layer') && !componentsCss.includes('.settings-dialog'), 'settings/logs modal styles removed');
   assert.ok(logsViewJs.includes("'/api/logs?limit='") && logsViewJs.includes("'/api/logs/clear'") && logsViewJs.includes('method: \'POST\''), 'logs view calls logs API');
   assert.ok(logsViewJs.includes('refreshButtonHtml(') && logsViewJs.includes('data-action="logs-clear"') && logsViewJs.includes('data-action="logs-filter"') && logsViewJs.includes('placeholderErrorHtml('), 'logs view renders filter, refresh, clear and retry controls');
-  assert.ok(logsViewJs.includes('role="status"') && logsViewJs.includes('role="alert"') && logsViewJs.includes('esc(entry.message)') && logsViewJs.includes('esc(item.value)'), 'logs view reports status/errors and escapes server text');
+  assert.ok(logsViewJs.includes('role="status"') && logsViewJs.includes('role="alert"') && logsViewJs.includes('esc(entry.message)') && logsViewJs.includes('esc(meta)'), 'logs view reports status/errors and escapes server text');
   assert.ok(logsViewJs.includes('pickerHtml(') && logsViewJs.includes('logs-category') && logsViewJs.includes('logs-search') && logsViewJs.includes('logs-load-more'), 'logs view renders the category picker, search box and load-more control');
   assert.ok(logsViewJs.includes('storeTotal') && logsViewJs.includes('offset') && logsViewJs.includes('buildLogsPath') && logsViewJs.includes('handleLogsSearchInput') && logsViewJs.includes('q: ui.logsQuery'), 'logs view builds filtered and paged queries');
   assert.ok(mainJs.includes("action === 'logs-load-more'") && mainJs.includes('applyLogsCategory') && mainJs.includes('handleLogsSearchInput') && mainJs.includes("$('panel-logs')") && mainJs.includes('logsComposing'), 'main.js wires search, category, load-more and IME handling');
   assert.ok(logsViewJs.includes('logs.filterLabel') && logsViewJs.includes('logs.clearConfirmTitle') === false && dialogsJs.includes('logs.clearConfirmTitle') && dialogsJs.includes('logs.clearConfirmDesc'), 'logs confirm copy lives in reusable alert dialog');
   assert.ok(dialogsJs.includes("'logs-clear'") && dialogsJs.includes('hooks.clearLogs') && dialogsJs.includes('ui.pendingLogsClear'), 'logs clear reuses alert confirmation and hook');
   assert.ok(mainJs.includes("action === 'logs-filter'") && mainJs.includes("action === 'logs-clear'") && mainJs.includes('hooks.clearLogs = clearLogs'), 'logs actions wired in main.js');
+  assert.ok(logsViewJs.includes('data-action="logs-copy"') && logsViewJs.includes('formatLogCopyText') && logsViewJs.includes("execCommand('copy')") && logsViewJs.includes('logs.copyEntry'), 'logs view renders per-entry copy buttons with clipboard and execCommand fallback');
+  assert.ok(mainJs.includes("action === 'logs-copy'") && mainJs.includes("copyLogEntry(target.getAttribute('data-log-index'), target)"), 'main.js dispatches the log copy action');
   assert.ok(!mainJs.includes('open-logs') && !mainJs.includes('close-logs') && !mainJs.includes('open-settings') && !mainJs.includes('close-settings'), 'legacy modal actions removed from main.js');
   assert.ok(shellJs.includes('enterLogs') && shellJs.includes('enterSettings') && shellJs.includes('renderLogs') && stateJs.includes('logs: {}') && stateJs.includes('settings: {}') && stateJs.includes('pendingLogsClear: false'), 'logs/settings page tabs, state and rerender integration present');
   assert.ok(logsViewJs.includes('function enterLogs') && !logsViewJs.includes('logs-layer') && !logsViewJs.includes('logs-dialog') && !logsViewJs.includes('closeLogs'), 'logs view renders into content page instead of modal');
@@ -369,6 +403,12 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.ok(zhSource.includes('"tabs.settings":') && zhSource.includes('"tabs.logs":'), 'settings/logs tab title keys present');
   assert.ok(enSource.includes('"app.title":'), 'en app title key present');
   const I18N = { zh: extractDictionary(zhSource), en: extractDictionary(enSource) };
+  assert.equal(I18N.zh['market.allPermissions'], '全部权限', 'zh permission filter default label');
+  assert.equal(I18N.en['market.allPermissions'], 'All permissions', 'en permission filter default label');
+  assert.equal(I18N.zh['market.permissionCountBadge'], '{count} 项权限', 'zh permission count badge');
+  assert.equal(I18N.en['market.permissionCountBadgePlural'], '{count} permissions', 'en plural permission count badge');
+  assert.equal(I18N.zh['inspect.warn.permissions-mismatch'], '索引声明的权限与实际包不一致', 'zh index permission mismatch warning');
+  assert.ok(I18N.en['inspect.warn.permissions-mismatch'], 'en index permission mismatch warning');
   const zhKeys = Object.keys(I18N.zh).sort();
   const enKeys = Object.keys(I18N.en).sort();
   assert.deepEqual(zhKeys, enKeys, 'zh and en dictionary key sets must match');
@@ -383,6 +423,17 @@ test('client UI ships modular bilingual assets, settings language control and no
     assert.equal(Object.prototype.hasOwnProperty.call(I18N.en, removedKey), false, 'removed refresh key absent from en: ' + removedKey);
   }
   assert.ok(stateJs.includes('market: {}') && !stateJs.includes('refresh.market'), 'market tab no longer declares a refresh label');
+
+  // Uninstall confirmation offers an opt-in switch for deleting the plugin runtime data.
+  const confirmDialogsJs = get('js/dialogs.js');
+  assert.ok(stateJs.includes('uninstallDeleteData'), 'uninstall delete-data flag lives in shared state');
+  assert.ok(confirmDialogsJs.includes('uninstallDeleteDataDesc') && confirmDialogsJs.includes('toggle-uninstall-delete-data') && confirmDialogsJs.includes('aria-checked'), 'uninstall dialog renders the delete-data switch');
+  assert.ok(confirmDialogsJs.includes("t('installed.uninstallDeleteDataDesc', { name: name })"), 'delete-data description names the plugin ID, matching the host data directories');
+  assert.ok(mainJs.includes('toggle-uninstall-delete-data'), 'main dispatches the delete-data toggle');
+  assert.ok(componentsCss.includes('.dialog-option'), 'delete-data option block is styled');
+  for (const key of ['installed.uninstallDeleteData', 'installed.uninstallDeleteDataDesc', 'installed.confirmUninstallDeleteData', 'status.uninstallDoneData', 'status.uninstallDoneDataFailed']) {
+    assert.ok(zhKeySet.has(key) && Object.prototype.hasOwnProperty.call(I18N.en, key), 'uninstall data key present in zh/en: ' + key);
+  }
   assert.ok(!html.includes('刷新目录'), 'legacy market-only refresh label removed from index.html');
   assert.ok(layoutCss.includes('.panel-refresh-btn .refresh-label { display: none; }') && layoutCss.includes('.panel-refresh-btn { padding: 0 9px; }'), 'narrow screens keep panel refresh buttons compact');
   assert.ok(shellJs.includes("installed-refresh-btn") && shellJs.includes("sources-refresh-btn") && shellJs.includes("common.refreshing") && shellJs.includes('ui.refreshing'), 'shell updates both panel refresh buttons and their refreshing state');
@@ -488,6 +539,7 @@ test('client UI ships modular bilingual assets, settings language control and no
     'colorPicker.titleForeground',
     'colorPicker.close',
     'colorPicker.hue',
+    'colorPicker.hueValue',
     'colorPicker.saturationBrightness',
     'colorPicker.svValue',
     'colorPicker.hex',
@@ -572,6 +624,9 @@ test('client UI ships modular bilingual assets, settings language control and no
     'logs.loadMore',
     'logs.loadingMore',
     'logs.showing',
+    'logs.copyEntry',
+    'logs.copied',
+    'logs.copyFailed',
   ]) {
     assert.ok(zhKeySet.has(key) && Object.prototype.hasOwnProperty.call(I18N.en, key), 'logs key present in zh/en: ' + key);
   }
@@ -601,6 +656,10 @@ test('client UI ships modular bilingual assets, settings language control and no
   assert.equal(I18N.en['logs.searchPlaceholder'], 'Search logs…', 'en logs search placeholder');
   assert.equal(I18N.zh['logs.showing'], '已显示 {shown} / 共 {total} 条', 'zh logs showing summary');
   assert.equal(I18N.en['logs.showing'], 'Showing {shown} of {total}', 'en logs showing summary');
+  assert.equal(I18N.zh['logs.copyEntry'], '复制此条日志', 'zh log copy label');
+  assert.equal(I18N.en['logs.copyEntry'], 'Copy this log entry', 'en log copy label');
+  assert.equal(I18N.zh['logs.copied'], '已复制', 'zh log copied label');
+  assert.equal(I18N.en['logs.copyFailed'], 'Copy failed', 'en log copy failure label');
   assert.ok(I18N.zh['errors.invalid-log-query'] && I18N.en['errors.invalid-log-query'], 'invalid-log-query mapped in zh/en');
   for (const key of [
     'settings.networkTitle',
@@ -1014,6 +1073,13 @@ test('client settings custom color picker interactions with DOM/localStorage stu
       }
     }
     await copyJsTree(clientJsDir, join(tempRoot, 'js'));
+    const scrollbar = await import(pathToFileURL(join(tempRoot, 'js', 'scrollbar.mjs')).href);
+    assert.deepEqual(scrollbar.computeScrollThumb({ viewport: 200, content: 1000, position: 400, trackLength: 300 }), { length: 60, offset: 120 }, 'thumb length scales with viewport/content and offset with scroll ratio');
+    assert.equal(scrollbar.computeScrollThumb({ viewport: 200, content: 200, position: 0, trackLength: 300 }), null, 'no thumb when content fits the viewport');
+    assert.deepEqual(scrollbar.computeScrollThumb({ viewport: 10, content: 10000, position: 4995, trackLength: 300 }), { length: 20, offset: 140 }, 'thumb keeps a 20px minimum length');
+    assert.equal(scrollbar.computeScrollThumb({ viewport: 100, content: 1100, position: 99999, trackLength: 200 }).offset, 180, 'overscroll clamps the thumb to the track end');
+    assert.equal(scrollbar.computeScrollThumb({ viewport: -1, content: 1000, position: 0, trackLength: 300 }), null, 'invalid viewport yields no thumb');
+    assert.equal(scrollbar.computeScrollThumb({ viewport: 100, content: 1000, position: -50, trackLength: 200 }).offset, 0, 'negative position clamps to the track start');
 
     function makeEl(id) {
       const listeners = new Map();
@@ -1175,8 +1241,9 @@ test('client settings custom color picker interactions with DOM/localStorage stu
     assert.equal(pickerLayer.hidden, false, 'picker layer visible');
     assert.equal(app.inert, true, 'app inert while picker open');
     assert.equal(settingsPanel.getAttribute('aria-hidden'), null, 'settings page stays in the accessibility tree');
-    assert.ok(pickerDialog.innerHTML.includes('color-picker-title') && pickerDialog.innerHTML.includes('picker-sv') && pickerDialog.innerHTML.includes('picker-hue') && pickerDialog.innerHTML.includes('picker-hex'), 'picker renders title, 2D area, hue range and hex input');
-    assert.ok(pickerDialog.innerHTML.includes('role="slider"') && pickerDialog.innerHTML.includes('type="range"') && pickerDialog.innerHTML.includes('role="dialog"') === false, 'picker controls expose slider/range semantics');
+    assert.ok(pickerDialog.innerHTML.includes('color-picker-title') && pickerDialog.innerHTML.includes('picker-sv') && pickerDialog.innerHTML.includes('picker-hue') && pickerDialog.innerHTML.includes('picker-hex'), 'picker renders title, 2D area, custom hue slider and hex input');
+    assert.equal((pickerDialog.innerHTML.match(/role="slider"/g) || []).length, 2, 'picker exposes the 2D area and the hue slider as custom sliders');
+    assert.ok(pickerDialog.innerHTML.includes('id="picker-hue"') && pickerDialog.innerHTML.includes('class="slider picker-hue"') && !pickerDialog.innerHTML.includes('type="range"') && pickerDialog.innerHTML.includes('role="dialog"') === false, 'hue control is the custom slider component, not a native range');
     assert.equal(pickerDialog.querySelector('#picker-sv').focused, true, 'picker initial focus lands on color area');
     assert.equal(pickerDialog.querySelector('#picker-hex').hidden, false, 'picker hex input visible');
 
@@ -1233,11 +1300,25 @@ test('client settings custom color picker interactions with DOM/localStorage stu
     assert.equal(storage.get(stateModule.KEY_BACKGROUND), '#f5f5f7', 'background cancel keeps initial color');
     assert.equal(settingsPanel.querySelector('[data-focus-key="settings-appearance-custom"]').focused, true, 'focus restored to custom background option');
 
-    // Confirm background color: hue range input updates preview, hex confirm saves and applies with accent coexisting.
+    // Confirm background color: the custom hue slider updates the preview, hex confirm saves and applies with accent coexisting.
     settings.activateAppearanceOption('custom', { openPicker: true });
-    const hueInput = pickerDialog.querySelector('#picker-hue');
-    hueInput.value = '120';
-    hueInput.dispatch('input', {});
+    const hueSlider = pickerDialog.querySelector('#picker-hue');
+    hueSlider.dispatch('pointerdown', { clientX: 150, pointerId: 3, button: 0, preventDefault() {} });
+    assert.equal(hueSlider.getAttribute('aria-valuenow'), '270', 'hue slider pointerdown maps the position to a hue');
+    hueSlider.dispatch('pointermove', { clientX: 50, pointerId: 3, preventDefault() {} });
+    assert.equal(hueSlider.getAttribute('aria-valuenow'), '90', 'hue slider pointermove follows the dragged pointer');
+    hueSlider.dispatch('pointerup', { pointerId: 3 });
+    hueSlider.dispatch('keydown', { key: 'End', shiftKey: false, preventDefault() {} });
+    assert.equal(hueSlider.getAttribute('aria-valuenow'), '360', 'End jumps the hue slider to its maximum');
+    hueSlider.dispatch('keydown', { key: 'Home', shiftKey: false, preventDefault() {} });
+    assert.equal(hueSlider.getAttribute('aria-valuenow'), '0', 'Home jumps the hue slider to its minimum');
+    hueSlider.dispatch('keydown', { key: 'ArrowRight', shiftKey: false, preventDefault() {} });
+    assert.equal(hueSlider.getAttribute('aria-valuenow'), '1', 'ArrowRight steps the hue slider by one');
+    hueSlider.dispatch('keydown', { key: 'PageUp', shiftKey: false, preventDefault() {} });
+    assert.equal(hueSlider.getAttribute('aria-valuenow'), '11', 'PageUp steps the hue slider by a page');
+    hueSlider.dispatch('keydown', { key: 'ArrowLeft', shiftKey: true, preventDefault() {} });
+    assert.equal(hueSlider.getAttribute('aria-valuenow'), '1', 'Shift+ArrowLeft steps the hue slider by ten');
+    assert.ok(hueSlider.getAttribute('aria-valuetext').includes('°'), 'hue slider exposes a localized value text');
     const hexInput2 = pickerDialog.querySelector('#picker-hex');
     hexInput2.value = '#F0E6D2';
     hexInput2.dispatch('input', {});

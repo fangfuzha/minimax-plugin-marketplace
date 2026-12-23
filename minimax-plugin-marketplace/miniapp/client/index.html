@@ -23,6 +23,10 @@
         <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.2 12.3l2.6 2.6 5-5.2"/></svg></span>
         <span data-i18n="tabs.installed">已安装</span>
       </button>
+      <button class="nav-item" id="tab-backups" role="tab" aria-controls="panel-backups" aria-selected="false" tabindex="-1" data-tab="backups" type="button">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5v10A1.5 1.5 0 006.5 20h11a1.5 1.5 0 001.5-1.5v-10"/><path d="M9.5 12.5h5"/></svg></span>
+        <span data-i18n="tabs.backups">备份</span>
+      </button>
       <button class="nav-item" id="tab-sources" role="tab" aria-controls="panel-sources" aria-selected="false" tabindex="-1" data-tab="sources" type="button">
         <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="5.5" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M8.3 10.9l7.4-4.3M8.3 13.1l7.4 4.3"/></svg></span>
         <span data-i18n="tabs.sources">源</span>
@@ -73,6 +77,13 @@
             </button>
             <div id="market-source-menu" class="picker-menu" role="listbox" aria-label="按来源筛选" hidden></div>
           </div>
+          <div class="picker" data-picker-root="market-permission">
+            <button type="button" id="market-permission" class="picker-trigger" data-action="toggle-picker" data-picker-id="market-permission" aria-haspopup="listbox" aria-expanded="false" aria-controls="market-permission-menu" aria-label="按权限筛选" data-i18n-aria-label="market.filterPermission" data-focus-key="market-permission">
+              <span class="picker-value" id="market-permission-value" data-i18n="market.allPermissions">全部权限</span>
+              <span class="picker-chevron" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
+            </button>
+            <div id="market-permission-menu" class="picker-menu" role="listbox" aria-label="按权限筛选" data-i18n-aria-label="market.filterPermission" hidden></div>
+          </div>
         </div>
         <div class="panel-head">
           <h2 class="visually-hidden" data-i18n="panel.market">插件市场</h2>
@@ -92,8 +103,22 @@
             <span id="installed-refresh-label" class="refresh-label" data-i18n="refresh.installed">重新扫描</span>
           </button>
         </div>
+        <div id="installed-pending" class="pending-banner" role="status" hidden></div>
         <div id="installed-state"></div>
         <div id="installed-list" class="installed-list" hidden></div>
+      </section>
+
+      <section id="panel-backups" class="panel" role="tabpanel" aria-labelledby="tab-backups" hidden>
+        <div class="panel-head">
+          <h2 class="panel-title" data-i18n="backups.heading">备份</h2>
+          <p id="backups-summary" class="muted small"></p>
+          <button id="backups-refresh-btn" class="btn btn-secondary panel-refresh-btn" type="button" data-action="refresh-current" aria-label="刷新备份" data-i18n-aria-label="refresh.backups">
+            <svg class="refresh-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+            <span id="backups-refresh-label" class="refresh-label" data-i18n="refresh.backups">刷新备份</span>
+          </button>
+        </div>
+        <div id="backups-state"></div>
+        <div id="backups-list" class="backups-list" hidden></div>
       </section>
 
       <section id="panel-sources" class="panel" role="tabpanel" aria-labelledby="tab-sources" hidden>

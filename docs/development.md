@@ -13,7 +13,7 @@
 | 源索引文件名 | `minimax-plugin-bazaar.json`（新格式 `schema_version: "1"`） |
 | 仓库清单订阅源 | 任意 `.txt`（示例 `minimax-plugin-repo-list.txt`） |
 | 内置订阅源 | 仓库根 `minimax-plugin-repo-list.txt`（id `builtin-repo-list`）+ 官方仓库 `https://github.com/fangfuzha/minimax-plugin-marketplace` 同名清单远程合并（优先 `main` 分支顶层；远程不可用时仅本地） |
-| 作者 / 版本 | fangfuzha / 1.3.1 |
+| 作者 / 版本 | fangfuzha / 1.4.0 |
 
 ## 仓库结构
 
@@ -30,8 +30,8 @@
 ├── .github/workflows/               # ci.yml 与 release.yml
 ├── .gitignore                       # 放行策略：默认忽略全部，仅放行需要版本控制的内容
 └── minimax-plugin-marketplace/      # 插件运行包（发布产物；不含 README 与订阅清单）
-    ├── .minimax-plugin/plugin.json  # 插件清单（V1，版本 1.3.1，author fangfuzha，icon + darkIcon）
-    ├── package.json                 # 包元数据（版本 1.3.1，private，scripts.test）
+    ├── .minimax-plugin/plugin.json  # 插件清单（V1，版本 1.4.0，author fangfuzha，icon + darkIcon）
+    ├── package.json                 # 包元数据（版本 1.4.0，private，scripts.test）
     ├── icon.png / icon-dark.png     # 256×256 亮/暗 RGBA 图标
     └── miniapp/
         ├── miniapp.json             # Mini App 清单（surface /marketplace）
@@ -45,7 +45,7 @@
 - 在仓库根运行 `node tests/server.test.mjs`；在插件包目录 `minimax-plugin-marketplace/` 运行 `npm test`（等价 `node ../tests/server.test.mjs`）。
 
 ```bash
-node tests/server.test.mjs          # 93 项测试（33 个套件文件），必须全过
+node tests/server.test.mjs          # 138 项测试（42 个套件文件），必须全过
 node scripts/check-version.mjs      # 校验清单/package/health 版本一致（bump 或发布前运行）
 for f in $(find minimax-plugin-marketplace/miniapp/node tests scripts -name '*.mjs'); do node --check "$f"; done
 for f in $(find minimax-plugin-marketplace/miniapp/client/js -name '*.js'); do node --input-type=module --check < "$f"; done
@@ -55,7 +55,7 @@ for f in $(find minimax-plugin-marketplace/miniapp/client/js -name '*.js'); do n
 
 ```bash
 node scripts/release.mjs pack                    # 生成 dist/minimax-plugin-marketplace-<version>.zip 与 .zip.sha256
-node scripts/release.mjs pack --check-tag v1.3.1  # 校验 tag 与清单版本一致
+node scripts/release.mjs pack --check-tag v1.4.0  # 校验 tag 与清单版本一致
 ```
 
 本地开发同步到本地 MiniMax Code 安装目录 `~/.minimax/plugins/minimax-plugin-marketplace`（镜像插件包与根订阅清单，仅写差异并删除多余文件；`--version` 覆盖安装版本，`--dry-run` 仅预览）：
@@ -76,8 +76,8 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z
 
 ## 安装标识与本地存储
 
-- 市场完成的安装/更新在插件包根写 `.minimax-plugin-marketplace.json`（`schemaVersion: 1`、`installedBy`、`name`、`version`、`installMode`、`installedAt`、`sha256`、`source`）。只有标识合法且 `name` 一致的包视为 managed，才允许更新/卸载；无标识或标识被篡改的插件永远视为外部安装。`pluginsDir` 默认从宿主 `dataDir` 的 `<数据根>/v2/plugin-data/...` 推导为 `<数据根>/plugins`（`MARKETPLACE_PLUGINS_DIR` 非空时优先覆盖）。
-- 前端 localStorage 键：`minimax-plugin-marketplace.view.v1`、`minimax-plugin-marketplace.cache.v1`、`minimax-plugin-marketplace.lang.v1`、`minimax-plugin-marketplace.foreground.v1`、`minimax-plugin-marketplace.foreground-color.v1`、`minimax-plugin-marketplace.appearance.v1`、`minimax-plugin-marketplace.background.v1`、`minimax-plugin-marketplace.accent.v1`。服务端设置存 `<dataDir>/settings.json`（Token 仅服务端保存、不回显），同步状态在 `sync-state.json`，日志在 `<dataDir>/logs/`（活动 `logs.jsonl` + 归档 `logs-NNNNNN.jsonl`）。
+- managed 标识由两部分组成：插件包根的明文标识 `.minimax-plugin-marketplace.json`（`schemaVersion: 1`、`installedBy`、`name`、`version`、`installMode`、`installedAt`、`sha256`、可选 `sourceCommit`、`source`）与签名见证 `.minimax-plugin-marketplace.attestation`（`摘要.签名`，HMAC-SHA256 绑定真实目标路径、插件名与目录内容摘要；密钥为数据目录内 `marketplace-ownership.key`，32 字节、权限 0600）。只有标识合法且 `name` 一致的包视为 managed；见证存在但校验失败（篡改、被复制到别处）、无标识/标识非法的插件永远视为外部安装，不得覆写、更新或卸载。旧版本安装只有明文标识：启动时对合法旧标识一次性补写见证（TOFU），之后任何变更前都要求完整校验。`pluginsDir` 默认从宿主 `dataDir` 的 `<数据根>/v2/plugin-data/...` 推导为 `<数据根>/plugins`（`MARKETPLACE_PLUGINS_DIR` 非空时优先覆盖）。
+- 前端 localStorage 键：`minimax-plugin-marketplace.view.v1`、`minimax-plugin-marketplace.cache.v1`、`minimax-plugin-marketplace.lang.v1`、`minimax-plugin-marketplace.foreground.v1`、`minimax-plugin-marketplace.foreground-color.v1`、`minimax-plugin-marketplace.appearance.v1`、`minimax-plugin-marketplace.background.v1`、`minimax-plugin-marketplace.accent.v1`。服务端设置存 `<dataDir>/settings.json`（Token 仅服务端保存、不回显），同步状态在 `sync-state.json`，日志在 `<dataDir>/logs/`（活动 `logs.jsonl` + 归档 `logs-NNNNNN.jsonl`）；插件备份在 `<dataDir>/backups/`，待重启记录在 `pending-actions.json`，归属密钥在 `marketplace-ownership.key`（详见 [api-and-security.md](api-and-security.md)）。
 
 ## 安全提示与已知范围
 

@@ -273,7 +273,7 @@ async function main() {
       } else if (dirent.isFile()) {
         if (!expected.has(rel)) {
           removed.push(rel);
-          if (!opts.dryRun) await unlink(join(dir, ...rel.split('/')));
+          if (!opts.dryRun) await unlink(join(dir, dirent.name));
         }
       } else {
         warnings.push('跳过非普通文件: ' + rel);

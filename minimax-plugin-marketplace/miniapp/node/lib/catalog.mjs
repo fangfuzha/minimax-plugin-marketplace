@@ -1,8 +1,27 @@
 import { MarketplaceError } from './errors.mjs';
+import {
+  declarationAudit,
+  declarationMinHostVersion,
+  matchesPermissionFilter,
+  resolveVersionPermissions,
+} from './index-permissions.mjs';
 import { PLUGIN_NAME_RE } from './paths.mjs';
 import { sortVersionsDesc } from './semver.mjs';
 
-export async function buildCatalog(store, installedByName, { q, category, source } = {}) {
+export async function buildCatalog(
+  store,
+  installedByName,
+  {
+    q,
+    category,
+    source,
+    permission = 'all',
+    withPermissions = false,
+    installedRecords = null,
+    // Kept for callers that pass the plugin signal; index declarations need no network.
+    signal = null,
+  } = {},
+) {
   const query = typeof q === 'string' ? q.trim().toLowerCase() : '';
   const categoryFilter = typeof category === 'string' ? category.trim().toLowerCase() : '';
   const sourceFilter = typeof source === 'string' ? source.trim() : '';
@@ -37,6 +56,9 @@ export async function buildCatalog(store, installedByName, { q, category, source
         latestVersion: versions[0],
         versions,
         installedVersion: installedByName.get(name) ?? null,
+        // Internal only: the newest release and its plugin drive permission resolution.
+        _latestRelease: plugin.releases[versions[0]],
+        _plugin: plugin,
       });
     }
   };
@@ -62,6 +84,42 @@ export async function buildCatalog(store, installedByName, { q, category, source
   items.sort(
     (a, b) => a.name.localeCompare(b.name) || a.sourceName.localeCompare(b.sourceName) || a.sourceId.localeCompare(b.sourceId),
   );
+  if (!withPermissions) {
+    for (const item of items) {
+      delete item._latestRelease;
+      delete item._plugin;
+    }
+    return items;
+  }
+  for (const item of items) {
+    let audit = null;
+    let minHostVersion = null;
+    let permissionsFrom = null;
+    const declaration = resolveVersionPermissions(item._plugin, item._latestRelease);
+    if (declaration !== null) {
+      audit = declarationAudit(declaration);
+      minHostVersion = declarationMinHostVersion(declaration);
+      permissionsFrom = 'index';
+    } else if (installedRecords && typeof installedRecords.get === 'function') {
+      // Undeclared by the index: fall back to what is actually installed locally.
+      const record = installedRecords.get(item.name);
+      if (record && record.permissionsAudit) {
+        audit = record.permissionsAudit;
+        minHostVersion = typeof record.minHostVersion === 'string' ? record.minHostVersion : null;
+        permissionsFrom = 'installed';
+      }
+    }
+    item.permissionsAudit = audit;
+    item.minHostVersion = minHostVersion;
+    item.permissionsFrom = permissionsFrom;
+  }
+  for (const item of items) {
+    delete item._latestRelease;
+    delete item._plugin;
+  }
+  if (permission !== 'all') {
+    return items.filter((item) => matchesPermissionFilter(item.permissionsAudit, permission));
+  }
   return items;
 }
 

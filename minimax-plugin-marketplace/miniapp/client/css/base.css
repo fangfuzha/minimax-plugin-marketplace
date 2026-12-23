@@ -1,6 +1,9 @@
 /* Base reset, typography, and utility classes. */
 
 * { box-sizing: border-box; }
+/* Native scrollbars are hidden; js/scrollbar.js renders auto-hiding overlay thumbs. */
+* { scrollbar-width: none; -ms-overflow-style: none; }
+*::-webkit-scrollbar { width: 0; height: 0; display: none; }
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; height: 100%; }
 body {

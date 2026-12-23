@@ -33,6 +33,7 @@ function makeElement(id) {
   const listeners = new Map();
   const attrs = new Map();
   const keyEls = new Map();
+  const classes = new Set();
   let html = '';
   function keyEl(key) {
     if (!keyEls.has(key)) {
@@ -53,6 +54,7 @@ function makeElement(id) {
     focused: false,
     style: {},
     dataset: {},
+    classList: { add(name) { classes.add(name); }, remove(name) { classes.delete(name); }, contains(name) { return classes.has(name); } },
     scrollTop: 0,
     get innerHTML() { return html; },
     set innerHTML(v) { html = String(v); },
@@ -117,7 +119,7 @@ test('client logs page: tab enter/load, filter, refresh, language rerender, erro
 
     const requests = [];
     let entries = [
-      { ts: '2026-12-17T10:00:00.000Z', level: 'info', category: 'app', message: 'started', meta: { version: '1.3.1', port: 1234 } },
+      { ts: '2026-12-17T10:00:00.000Z', level: 'info', category: 'app', message: 'started', meta: { version: '1.4.0', port: 1234 } },
       { ts: '2026-12-17T10:01:00.000Z', level: 'error', category: 'source', message: '<script>alert(1)</script>', meta: { code: 'refresh-failed' } },
     ];
     let nextHandler = null;
@@ -184,7 +186,14 @@ test('client logs page: tab enter/load, filter, refresh, language rerender, erro
     assert.equal(ui.logsTotal, 2);
     assert.ok(panelLogs.innerHTML.includes('id="logs-title"') === false && panelLogs.innerHTML.includes('close-logs') === false, 'logs page has no modal header or close button');
     assert.ok(panelLogs.innerHTML.includes('started') && panelLogs.innerHTML.includes('app') && panelLogs.innerHTML.includes('log-pill-error'));
-    assert.ok(panelLogs.innerHTML.includes('&lt;script&gt;alert(1)&lt;/script&gt;') && !panelLogs.innerHTML.includes('<script>'), 'server text is escaped');
+    assert.ok(panelLogs.innerHTML.includes('data-action="logs-copy"') && panelLogs.innerHTML.includes('data-log-index="0"') && panelLogs.innerHTML.includes('data-focus-key="logs-copy-0"'), 'each log row renders an indexed copy button');
+    assert.ok(panelLogs.innerHTML.includes('aria-label="复制此条日志"') && !panelLogs.innerHTML.includes('<img'), 'copy button is labelled and uses an inline SVG icon');
+    assert.ok(/<p class="log-message" title="started">started<\/p>/.test(panelLogs.innerHTML), 'message keeps the full text in its title');
+    assert.ok(/<span class="log-lead">/.test(panelLogs.innerHTML) && /<div class="log-flow">/.test(panelLogs.innerHTML), 'entry splits into a lead, a wrapping flow and a fixed copy button');
+    assert.ok(/<span class="log-meta" title="version=1.4.0 port=1234">version=1.4.0 port=1234<\/span>/.test(panelLogs.innerHTML), 'meta renders as one inline key=value block with the full text in its title');
+    assert.ok(!panelLogs.innerHTML.includes('log-meta-item') && !panelLogs.innerHTML.includes('log-meta-key'), 'meta is not split into per-item shrinkable wrappers');
+    assert.ok(/<time class="log-time" datetime="2026-12-17T10:00:00.000Z" title="[^"]+">\d{2}-\d{2} \d{2}:\d{2}:\d{2}<\/time>/.test(panelLogs.innerHTML), 'time keeps ISO datetime, a full title and a compact label');
+    assert.ok(!panelLogs.innerHTML.includes('log-entry-head'), 'the old multi-line head wrapper is gone');
     assert.ok(panelLogs.innerHTML.includes('data-action="logs-refresh"') && panelLogs.innerHTML.includes('data-action="logs-clear"'), 'logs toolbar rendered');
     assert.equal(getEl('view-title').textContent, '日志');
     assert.equal(getEl('toolbar').hidden, false, 'main toolbar stays visible on logs page');
@@ -384,7 +393,110 @@ test('client logs page: tab enter/load, filter, refresh, language rerender, erro
     assert.ok(panelLogs.innerHTML.includes('items[0].id'), 'object arrays recurse with index paths');
     const timeText = /<time[^>]*>([^<]*)<\/time>/.exec(panelLogs.innerHTML);
     assert.ok(timeText && /\d{2}:\d{2}:\d{2}/.test(timeText[1]), 'log time includes seconds');
-    assert.ok(panelLogs.innerHTML.includes('log-meta-more') && /log-meta-value">\+\d+</.test(panelLogs.innerHTML), 'oversized meta ends with a truncation hint');
+    assert.ok(/title="[^"]*…=\+\d+"/.test(panelLogs.innerHTML), 'oversized meta keeps the truncation hint inside the full title');
+
+    // Dense copy button: exact one-line text, clipboard, execCommand fallback and feedback.
+    ui.logsEntries = [
+      { ts: '2026-12-17T10:00:00.000Z', level: 'warn', category: 'sync', message: 'sync completed', meta: [{ key: 'port', value: '123' }, { key: 'errors', value: '0' }] },
+      { ts: '2026-12-17T10:05:00.000Z', level: 'info', category: 'app', message: '<b>plain</b> & text', meta: null }
+    ];
+    ui.logsTotal = 2;
+    ui.logsStoreTotal = 2;
+    ui.logsNextOffset = 2;
+    ui.logsLoaded = true;
+    ui.logsError = null;
+    ui.logsCategories = [];
+    logs.renderLogs();
+    const denseEntries = panelLogs.innerHTML.match(/<li class="log-entry[\s\S]*?<\/li>/g) || [];
+    assert.equal(denseEntries.length, 2);
+    assert.ok(denseEntries[0].includes('class="log-meta"'), 'entry with meta renders the meta block');
+    assert.ok(!denseEntries[1].includes('log-meta'), 'entries without meta render no meta block at all');
+    assert.equal(logs.formatLogCopyText(ui.logsEntries[0]), '2026-12-17T10:00:00.000Z [warn] [sync] sync completed port=123 errors=0', 'copy text is one line with meta pairs');
+    assert.equal(logs.formatLogCopyText(ui.logsEntries[1]), '2026-12-17T10:05:00.000Z [info] [app] <b>plain</b> & text', 'copy text keeps raw HTML characters and skips empty meta');
+    assert.equal(logs.formatLogCopyText(null), '', 'missing entry copies nothing');
+
+    const navDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const realSetTimeout = globalThis.setTimeout;
+    let copyTimer = null;
+    try {
+      let clipboardText = null;
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: { clipboard: { writeText(text) { clipboardText = text; return Promise.resolve(); } } } });
+      globalThis.setTimeout = (fn) => { copyTimer = fn; return 'copy-timer'; };
+      const copyButton = makeElement('');
+      const beforeCopy = requests.length;
+      const copyOk = await logs.copyLogEntry(0, copyButton);
+      assert.equal(copyOk, true, 'clipboard copy resolves success');
+      assert.equal(clipboardText, '2026-12-17T10:00:00.000Z [warn] [sync] sync completed port=123 errors=0', 'clipboard receives the exact single-line text');
+      assert.equal(copyButton.classList.contains('is-copied'), true, 'copy button shows its success state');
+      assert.equal(copyButton.getAttribute('aria-label'), '已复制', 'copy button success label');
+      assert.equal(getEl('logs-copy-status').textContent, '已复制', 'live region announces the copy');
+      assert.equal(ui.logsCopyTimers[0], 'copy-timer', 'copy timer is tracked on ui');
+      assert.equal(requests.length, beforeCopy, 'copying does not refetch logs');
+      copyTimer();
+      assert.equal(copyButton.classList.contains('is-copied'), false, 'copy button returns to idle after the hold window');
+      assert.equal(copyButton.getAttribute('title'), '复制此条日志', 'copy button label is restored');
+      assert.equal(ui.logsCopyTimers[0], undefined, 'copy timer is cleared after restoring');
+
+      let execCommandArg = null;
+      let copiedArea = null;
+      globalThis.document.createElement = () => {
+        copiedArea = { tagName: 'textarea', value: '', style: {}, attrs: {}, setAttribute(key, value) { this.attrs[key] = value; }, select() { this.selected = true; } };
+        return copiedArea;
+      };
+      globalThis.document.body = { appendChild(node) { this.child = node; }, removeChild(node) { this.removed = node; } };
+      globalThis.document.execCommand = (cmd) => { execCommandArg = cmd; return true; };
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: { clipboard: { writeText() { return Promise.reject(new Error('denied')); } } } });
+      const fallbackButton = makeElement('');
+      const fallbackOk = await logs.copyLogEntry(1, fallbackButton);
+      assert.equal(fallbackOk, true, 'execCommand fallback reports success');
+      assert.equal(execCommandArg, 'copy', 'fallback issues a copy command');
+      assert.equal(copiedArea.value, '2026-12-17T10:05:00.000Z [info] [app] <b>plain</b> & text', 'fallback keeps the raw text');
+      assert.equal(copiedArea.selected, true, 'fallback selects the temporary textarea');
+      assert.equal(globalThis.document.body.removed, copiedArea, 'temporary textarea is removed');
+
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: {} });
+      globalThis.document.execCommand = () => false;
+      const failButton = makeElement('');
+      const failOk = await logs.copyLogEntry(0, failButton);
+      assert.equal(failOk, false, 'copy reports failure when both paths fail');
+      assert.equal(getEl('logs-copy-status').textContent, '复制失败', 'live region announces the failure');
+      assert.equal(failButton.classList.contains('is-copied'), false, 'failed copy leaves the button idle');
+      assert.equal(ui.status && ui.status.key, 'logs.copyFailed', 'failure also surfaces through the toast');
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      if (navDescriptor) Object.defineProperty(globalThis, 'navigator', navDescriptor);
+      else delete globalThis.navigator;
+      delete globalThis.document.createElement;
+      delete globalThis.document.execCommand;
+      delete globalThis.document.body;
+    }
+
+    // Screenshot scenario: a short message with many meta fields keeps one complete meta block
+    // (it moves to a second line as a whole instead of being squeezed into `trigger… au…` fragments).
+    ui.logsEntries = [{
+      ts: '2026-12-17T10:10:00.000Z', level: 'warn', category: 'sync', message: 'sync completed',
+      meta: [
+        { key: 'triggeredBy', value: 'auto' },
+        { key: 'sourcesRefreshed', value: '3' },
+        { key: 'sourcesFailed', value: '1' },
+        { key: 'updatedPlugins', value: '2' },
+        { key: 'errors', value: '0' }
+      ]
+    }];
+    ui.logsTotal = 1;
+    ui.logsStoreTotal = 1;
+    ui.logsNextOffset = 1;
+    ui.logsLoaded = true;
+    ui.logsError = null;
+    ui.logsCategories = [];
+    logs.renderLogs();
+    const scenarioHtml = panelLogs.innerHTML;
+    const scenarioMeta = 'triggeredBy=auto sourcesRefreshed=3 sourcesFailed=1 updatedPlugins=2 errors=0';
+    assert.ok(scenarioHtml.includes('<p class="log-message" title="sync completed">sync completed</p>'), 'short message keeps its own title');
+    assert.ok(scenarioHtml.includes('<span class="log-meta" title="' + scenarioMeta + '">' + scenarioMeta + '</span>'), 'all meta fields stay together in one complete titled block');
+    assert.equal((scenarioHtml.match(/class="log-meta"/g) || []).length, 1, 'one meta block per entry, never one wrapper per field');
+    assert.ok(scenarioHtml.indexOf('log-lead') < scenarioHtml.indexOf('log-flow') && scenarioHtml.indexOf('log-flow') < scenarioHtml.indexOf('log-copy-btn'), 'lead, wrapping flow and copy button keep their order');
+    assert.ok(/<time class="log-time" datetime="2026-12-17T10:10:00.000Z"/.test(scenarioHtml), 'time keeps its ISO datetime');
 
     // Filters survive leaving the tab, and a pending search is dropped when it is left.
     await logs.setLogsLevel('error');

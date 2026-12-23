@@ -2,6 +2,8 @@
 import { state, ui, env, lockRefreshWidth, clearRefreshWidth } from '../state.js';
 import { $, esc, captureFocusKey, focusKey } from '../dom.js';
 import { t, errorText } from '../i18n/index.js';
+import { ICONS } from '../icons.js';
+import { setStatus } from '../feedback.js';
 import { apiFetch, toErrorInfo } from '../api.js';
 import { renderConfirmDialog } from '../dialogs.js';
 import { refreshButtonHtml } from '../refresh-button.js';
@@ -14,6 +16,7 @@ var LOG_LIMIT = 200;
 var META_MAX_DEPTH = 3;
 var META_MAX_ITEMS = 20;
 var META_ARRAY_PREVIEW = 8;
+var COPY_HOLD_MS = 1500;
 var seq = 0;
 
 // Fixed parameter order (limit, offset, level, category, q) keeps request URLs predictable.
@@ -106,6 +109,15 @@ function formatLogTime(value) {
   }
 }
 
+// Compact single-line timestamp for dense rows; the full localized time stays in the title.
+function formatCompactLogTime(value) {
+  if (!value) return '—';
+  var d = new Date(value);
+  if (isNaN(d.getTime())) return String(value);
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+
 function entrySignature(entry) {
   return [entry.ts, entry.level, entry.category, entry.message, JSON.stringify(entry.meta || null)].join('|');
 }
@@ -148,23 +160,30 @@ function reportHtml() {
   }
   return statusHtml(text, kind);
 }
-function entryHtml(entry) {
-  var time = entry.ts ? formatLogTime(entry.ts) : '—';
-  var metaHtml = '';
-  if (entry.meta && entry.meta.length) {
-    metaHtml = '<div class="log-meta">' + entry.meta.map(function (item) {
-      var more = item.key === '…' ? ' log-meta-more' : '';
-      return '<span class="log-meta-item' + more + '"><span class="log-meta-key">' + esc(item.key) + '</span><span class="log-meta-value">' + esc(item.value) + '</span></span>';
-    }).join('') + '</div>';
-  }
+function metaText(entry) {
+  if (!entry || !entry.meta || !entry.meta.length) return '';
+  return entry.meta.map(function (item) { return item.key + '=' + item.value; }).join(' ');
+}
+// Dense row: a fixed lead (level, category, time), a wrapping message/meta flow and the copy button.
+// The meta block is rendered as one key=value string so the flow can move it to a second line
+// as a whole instead of squeezing every pair into a narrow column.
+function entryHtml(entry, index) {
+  var fullTime = entry.ts ? formatLogTime(entry.ts) : '—';
+  var shortTime = entry.ts ? formatCompactLogTime(entry.ts) : '—';
+  var meta = metaText(entry);
+  var metaHtml = meta ? '<span class="log-meta" title="' + esc(meta) + '">' + esc(meta) + '</span>' : '';
+  var copyLabel = t('logs.copyEntry');
   return '<li class="log-entry log-level-' + esc(entry.level) + '">' +
-    '<div class="log-entry-head">' +
+    '<span class="log-lead">' +
       '<span class="pill log-pill log-pill-' + esc(entry.level) + '">' + esc(t(LEVEL_LABEL_KEYS[entry.level] || LEVEL_LABEL_KEYS.info)) + '</span>' +
-      '<span class="chip">' + esc(entry.category) + '</span>' +
-      '<time class="log-time" datetime="' + esc(entry.ts) + '">' + esc(time) + '</time>' +
+      '<span class="chip log-category" title="' + esc(entry.category) + '">' + esc(entry.category) + '</span>' +
+      '<time class="log-time" datetime="' + esc(entry.ts) + '" title="' + esc(fullTime) + '">' + esc(shortTime) + '</time>' +
+    '</span>' +
+    '<div class="log-flow">' +
+      '<p class="log-message" title="' + esc(entry.message) + '">' + esc(entry.message) + '</p>' +
+      metaHtml +
     '</div>' +
-    '<p class="log-message">' + esc(entry.message) + '</p>' +
-    metaHtml +
+    '<button type="button" class="icon-btn log-copy-btn" data-action="logs-copy" data-log-index="' + index + '" data-focus-key="logs-copy-' + index + '" aria-label="' + esc(copyLabel) + '" title="' + esc(copyLabel) + '">' + ICONS.copy + '</button>' +
   '</li>';
 }
 function logsHtml() {
@@ -214,12 +233,13 @@ function logsHtml() {
       '<button type="button" class="btn btn-secondary btn-sm" data-action="logs-load-more" data-focus-key="logs-load-more"' + (ui.logsLoadingMore ? ' disabled aria-busy="true"' : '') + '>' + esc(t(ui.logsLoadingMore ? 'logs.loadingMore' : 'logs.loadMore')) + '</button>' +
     '</div>';
   }
-  return '<div class="logs-body">' + toolbar + reportHtml() + body + more + '</div>';
+  return '<div class="logs-body">' + toolbar + '<span id="logs-copy-status" class="visually-hidden" role="status" aria-live="polite"></span>' + reportHtml() + body + more + '</div>';
 }
 
 function renderLogs() {
   var panel = $('panel-logs');
   if (!panel) return;
+  clearLogsCopyTimers();
   var key = ui.focusLogs || captureFocusKey();
   ui.focusLogs = null;
   // Keep the caret of the search field across rerenders (the input element is replaced).
@@ -412,4 +432,116 @@ async function clearLogs() {
   }
 }
 
-export { enterLogs, renderLogs, loadLogs, refreshLogs, retryLogs, setLogsLevel, requestClearLogs, clearLogs, buildLogsPath, applyLogsCategory, loadMoreLogs, handleLogsSearchInput, cancelLogsSearch };
+// Plain single-line text for pasting into an issue or terminal: no HTML escaping.
+function formatLogCopyText(entry) {
+  if (!entry) return '';
+  var text = (entry.ts ? entry.ts + ' ' : '') + '[' + (entry.level || 'info') + '] [' + (entry.category || 'app') + ']';
+  if (entry.message) text += ' ' + entry.message;
+  var meta = metaText(entry);
+  if (meta) text += ' ' + meta;
+  return text;
+}
+
+// Off-screen textarea + execCommand fallback for browsers without the async clipboard API.
+function fallbackCopy(text) {
+  if (typeof document === 'undefined' || !document) return false;
+  if (typeof document.execCommand !== 'function' || typeof document.createElement !== 'function') return false;
+  var area = document.createElement('textarea');
+  var body = document.body;
+  if (!area || !body || typeof body.appendChild !== 'function') return false;
+  area.value = text;
+  if (typeof area.setAttribute === 'function') area.setAttribute('readonly', '');
+  if (area.style) {
+    area.style.position = 'fixed';
+    area.style.top = '-1000px';
+    area.style.opacity = '0';
+  }
+  body.appendChild(area);
+  var copied = false;
+  try {
+    if (typeof area.select === 'function') area.select();
+    copied = document.execCommand('copy') === true;
+  } catch (e) {
+    copied = false;
+  }
+  try {
+    if (typeof body.removeChild === 'function') body.removeChild(area);
+  } catch (e) {}
+  return copied;
+}
+
+function copyText(text) {
+  return new Promise(function (resolve) {
+    var nav = typeof navigator !== 'undefined' ? navigator : null;
+    var clipboard = nav && nav.clipboard;
+    if (clipboard && typeof clipboard.writeText === 'function') {
+      var pending = null;
+      try {
+        pending = clipboard.writeText(text);
+      } catch (e) {
+        pending = null;
+      }
+      if (pending && typeof pending.then === 'function') {
+        pending.then(function () { resolve(true); }, function () { resolve(fallbackCopy(text)); });
+        return;
+      }
+      if (pending !== null) {
+        resolve(true);
+        return;
+      }
+    }
+    resolve(fallbackCopy(text));
+  });
+}
+
+function announceCopy(key) {
+  var live = $('logs-copy-status');
+  if (live) live.textContent = t(key);
+}
+
+function restoreCopyButton(button) {
+  if (!button) return;
+  if (button.classList && typeof button.classList.remove === 'function') button.classList.remove('is-copied');
+  button.innerHTML = ICONS.copy;
+  button.setAttribute('aria-label', t('logs.copyEntry'));
+  button.setAttribute('title', t('logs.copyEntry'));
+}
+
+function markCopied(button, index) {
+  if (!button) return;
+  if (button.classList && typeof button.classList.add === 'function') button.classList.add('is-copied');
+  button.innerHTML = ICONS.check;
+  button.setAttribute('aria-label', t('logs.copied'));
+  button.setAttribute('title', t('logs.copied'));
+  if (ui.logsCopyTimers[index]) clearTimeout(ui.logsCopyTimers[index]);
+  ui.logsCopyTimers[index] = setTimeout(function () {
+    delete ui.logsCopyTimers[index];
+    restoreCopyButton(button);
+  }, COPY_HOLD_MS);
+}
+
+function clearLogsCopyTimers() {
+  var timers = ui.logsCopyTimers || {};
+  Object.keys(timers).forEach(function (key) { clearTimeout(timers[key]); });
+  ui.logsCopyTimers = {};
+}
+
+// Copies one rendered entry; never re-renders the list, so focus and scroll stay put.
+function copyLogEntry(index, button) {
+  var entries = ui.logsEntries || [];
+  var idx = Number(index);
+  if (!isFinite(idx) || idx < 0 || idx >= entries.length) return Promise.resolve(false);
+  return copyText(formatLogCopyText(entries[idx])).then(function (copied) {
+    if (copied) {
+      announceCopy('logs.copied');
+      markCopied(button, idx);
+    } else {
+      announceCopy('logs.copyFailed');
+      setStatus('logs.copyFailed', {}, 'warning');
+      restoreCopyButton(button);
+    }
+    return copied;
+  });
+}
+
+export { enterLogs, renderLogs, loadLogs, refreshLogs, retryLogs, setLogsLevel, requestClearLogs, clearLogs, buildLogsPath, applyLogsCategory, loadMoreLogs, handleLogsSearchInput, cancelLogsSearch, formatLogCopyText, copyLogEntry, clearLogsCopyTimers };

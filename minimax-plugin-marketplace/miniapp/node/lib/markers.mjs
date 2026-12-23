@@ -6,11 +6,19 @@ export const MARKER_FILENAME = '.minimax-plugin-marketplace.json';
 export const MARKER_INSTALLED_BY = 'minimax-plugin-marketplace';
 export const MARKER_SCHEMA_VERSION = 1;
 
+const COMMIT_RE = /^[0-9a-f]{40}$/u;
+
+function normalizeCommit(value) {
+  if (typeof value !== 'string') return null;
+  const lowered = value.trim().toLowerCase();
+  return COMMIT_RE.test(lowered) ? lowered : null;
+}
+
 function asString(value) {
   return typeof value === 'string' ? value : '';
 }
 
-export function buildMarker({ name, version, installMode, installedAt, sha256, source }) {
+export function buildMarker({ name, version, installMode, installedAt, sha256, source, sourceCommit = null }) {
   return {
     schemaVersion: MARKER_SCHEMA_VERSION,
     installedBy: MARKER_INSTALLED_BY,
@@ -19,6 +27,7 @@ export function buildMarker({ name, version, installMode, installedAt, sha256, s
     installMode,
     installedAt,
     sha256,
+    sourceCommit: normalizeCommit(sourceCommit),
     source: {
       type: 'source',
       sourceId: source.sourceId,
@@ -50,6 +59,7 @@ export function normalizeMarker(raw, expectedName) {
     installMode: raw.installMode === 'inbox' || raw.installMode === 'direct' ? raw.installMode : null,
     installedAt: asString(raw.installedAt),
     sha256: asString(raw.sha256),
+    sourceCommit: normalizeCommit(raw.sourceCommit),
     source: sourceRaw
       ? {
           type: 'source',

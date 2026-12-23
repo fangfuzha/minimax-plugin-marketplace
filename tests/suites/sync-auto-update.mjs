@@ -11,7 +11,7 @@ import { SettingsStore } from '../../minimax-plugin-marketplace/miniapp/node/lib
 import { SourceStore } from '../../minimax-plugin-marketplace/miniapp/node/lib/source-store.mjs';
 import { SyncService } from '../../minimax-plugin-marketplace/miniapp/node/lib/sync-service.mjs';
 import { buildPluginZip, sha256Hex } from '../helpers.mjs';
-import { api, state } from '../fixtures/marketplace-server.mjs';
+import { api, installDirect, state } from '../fixtures/marketplace-server.mjs';
 import { routeBuffer, routeJson, routes, githubRawRoutes, githubRawFetchCounts } from '../fixtures/http.mjs';
 import { releaseFor, writeFixturePlugin } from '../fixtures/package-builders.mjs';
 
@@ -180,13 +180,7 @@ test('sync: auto-updates only managed plugins, respects toggle and autoCleanDown
     const autoSource = await addSource(auto.indexUrl);
     const auto2Source = await addSource(auto2.indexUrl);
 
-    const installAuto = await api('POST', '/api/install', {
-      sourceId: autoSource.id,
-      name: auto.name,
-      version: '1.0.0',
-      mode: 'direct',
-      confirm: auto.name,
-    });
+    const installAuto = await installDirect(autoSource.id, auto.name, '1.0.0');
     assert.equal(installAuto.status, 200, JSON.stringify(installAuto.body));
     await writeFixturePlugin(pluginsDir, 'auto-external', '1.0.0');
     const externalManifestBefore = await manifestVersion('auto-external');
@@ -201,20 +195,18 @@ test('sync: auto-updates only managed plugins, respects toggle and autoCleanDown
     assert.equal(await manifestVersion(auto.name), '2.0.0');
     assert.equal(await manifestVersion('auto-external'), externalManifestBefore);
     assert.equal(existsSync(join(pluginsDir, 'auto-external', MARKER_FILENAME)), false, 'external plugin gets no marker');
-    const trashEntries = await readdir(join(dataDir, 'trash'));
-    assert.ok(trashEntries.some((entry) => entry.startsWith(auto.name + '-')), 'old version moved to trash');
+    const autoBackups = await readdir(join(dataDir, 'backups', auto.name));
+    assert.ok(autoBackups.length >= 1, 'old version kept as a backup');
+    const autoBackupManifest = JSON.parse(
+      await readFile(join(dataDir, 'backups', auto.name, autoBackups[0], 'payload', '.minimax-plugin', 'plugin.json'), 'utf8'),
+    );
+    assert.equal(autoBackupManifest.version, '1.0.0');
     const downloadsAfterSync = await readdir(join(dataDir, 'downloads'));
     assert.ok(downloadsAfterSync.length > 0, 'autoCleanDownloads=false keeps downloaded archives');
     assert.equal(sync1.body.selfUpdate, undefined, 'sync no longer reports self-update');
 
     // Install a second managed plugin at 1.0.0 (2.0.0 exists in its source), then disable auto-updates.
-    const installAuto2 = await api('POST', '/api/install', {
-      sourceId: auto2Source.id,
-      name: auto2.name,
-      version: '1.0.0',
-      mode: 'direct',
-      confirm: auto2.name,
-    });
+    const installAuto2 = await installDirect(auto2Source.id, auto2.name, '1.0.0');
     assert.equal(installAuto2.status, 200, JSON.stringify(installAuto2.body));
     await resetSettings({ autoUpdateInstalled: false });
     const syncDisabled = await api('POST', '/api/sync');
@@ -237,13 +229,7 @@ test('sync: auto-updates only managed plugins, respects toggle and autoCleanDown
     const auto3 = registerAutoFixture('auto3');
     const auto3Source = await addSource(auto3.indexUrl);
     await resetSettings({ autoUpdateInstalled: false, autoCleanDownloads: false });
-    const installAuto3 = await api('POST', '/api/install', {
-      sourceId: auto3Source.id,
-      name: auto3.name,
-      version: '1.0.0',
-      mode: 'direct',
-      confirm: auto3.name,
-    });
+    const installAuto3 = await installDirect(auto3Source.id, auto3.name, '1.0.0');
     assert.equal(installAuto3.status, 200, JSON.stringify(installAuto3.body));
     assert.ok((await readdir(join(dataDir, 'downloads'))).length > 0);
     await resetSettings({ autoUpdateInstalled: true, autoCleanDownloads: true });
@@ -257,24 +243,12 @@ test('sync: auto-updates only managed plugins, respects toggle and autoCleanDown
     const mainSourceId = state.sourceMainId;
     assert.ok(mainSourceId);
     await resetSettings({ autoUpdateInstalled: false, autoCleanDownloads: true });
-    const cleanInstall = await api('POST', '/api/install', {
-      sourceId: mainSourceId,
-      name: 'mini-only-plugin',
-      version: '1.0.0',
-      mode: 'direct',
-      confirm: 'mini-only-plugin',
-    });
+    const cleanInstall = await installDirect(mainSourceId, 'mini-only-plugin', '1.0.0');
     assert.equal(cleanInstall.status, 200, JSON.stringify(cleanInstall.body));
     assert.deepEqual(await readdir(join(dataDir, 'downloads')), [], 'autoCleanDownloads clears downloads after install');
 
     await resetSettings({ autoUpdateInstalled: false, autoCleanDownloads: false });
-    const keepInstall = await api('POST', '/api/install', {
-      sourceId: mainSourceId,
-      name: 'warning-plugin',
-      version: '1.0.0',
-      mode: 'direct',
-      confirm: 'warning-plugin',
-    });
+    const keepInstall = await installDirect(mainSourceId, 'warning-plugin', '1.0.0');
     assert.equal(keepInstall.status, 200, JSON.stringify(keepInstall.body));
     assert.ok((await readdir(join(dataDir, 'downloads'))).some((entry) => entry.endsWith('.zip')), 'autoCleanDownloads=false keeps archives');
   } finally {

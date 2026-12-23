@@ -6,7 +6,7 @@
 
 - 项目：MCode 第三方插件市场 Mini App（Mini App + 本地 Node 后端），纯 Node 内置模块实现。
 - 唯一可发布的插件包：`minimax-plugin-marketplace/`（仓库根是 GitHub 仓库，另含 `.github/workflows/`、`scripts/`、`docs/`、`tests/`、`examples/`、`AGENTS.md` 与根订阅清单）。
-- pluginId / manifest name：`minimax-plugin-marketplace`；显示名：插件市场；作者：fangfuzha；版本：1.3.1；surface：`/marketplace`。
+- pluginId / manifest name：`minimax-plugin-marketplace`；显示名：插件市场；作者：fangfuzha；版本：1.4.0；surface：`/marketplace`。
 - 源索引文件名：`minimax-plugin-bazaar.json`（`schema_version: "1"`）；仓库清单订阅源为任意 `.txt`。
 - 根 `minimax-plugin-repo-list.txt` 是内置订阅源 `builtin-repo-list`（`kind: 'list'`、`builtin: true`）：本地清单与官方仓库 `https://github.com/fangfuzha/minimax-plugin-marketplace` 的同名清单合并，可刷新/启停、不可删除；当前含 `https://github.com/fangfuzha/minimax-code-plugins`。
 - 插件包结构：`.minimax-plugin/plugin.json`、`miniapp/`、`icon.png`/`icon-dark.png`、`package.json`（`private: true`，`scripts.test` = `node ../tests/server.test.mjs`）。
@@ -18,7 +18,7 @@
 在仓库根运行：
 
 ```bash
-node tests/server.test.mjs          # 93 项测试（33 个套件文件），必须全过
+node tests/server.test.mjs          # 138 项测试（42 个套件文件），必须全过
 node scripts/check-version.mjs      # 清单/package/health 版本一致性
 for f in $(find minimax-plugin-marketplace/miniapp/node tests scripts -name '*.mjs'); do node --check "$f"; done
 for f in $(find minimax-plugin-marketplace/miniapp/client/js -name '*.js'); do node --input-type=module --check < "$f"; done
@@ -37,9 +37,9 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z  # 发布：推�
 
 ## 模块地图（详见 docs/engineering.md）
 
-- 后端 `minimax-plugin-marketplace/miniapp/node/server.mjs` + `lib/`：`http`/`router`/`routes/*`、`sources` 门面（source-url/index-format/repo-list/source-store/source-conflicts/catalog）、`packages` 门面、`net`、`download`、`zip`、`installed`、`markers`、`settings-store`、`log-service`、`storage`、`self-update`、`sync-service`、`plugins-dir`、`inbox`、`reveal`。
-- 前端 `minimax-plugin-marketplace/miniapp/client/index.html` + `css/`（tokens/base/layout/components/views）+ `js/`（main/state/api/dom/icons/models/feedback/theme/color-picker/picker/dialogs/markdown/shell/refresh-button/update-indicator + `i18n/` + `views/`（market/installed/sources/drawer/settings/logs））。
-- `tests/`（仓库根，不随插件发布）：`server.test.mjs`、`helpers.mjs`、`real-state.mjs`、`fixtures/` 与 `suites/`（33 套件 93 项）。
+- 后端 `minimax-plugin-marketplace/miniapp/node/server.mjs` + `lib/`：`http`/`router`/`routes/*`（含 `routes/backups.mjs`）、`sources` 门面（source-url/index-format/repo-list/source-store/source-conflicts/catalog）、`packages` 门面、`net`、`download`、`git-download`、`gh-download`、`zip`、`installed`、`markers`、`ownership`、`backups`、`swap-journal`、`coordination`、`install-previews`、`pending-actions`、`miniapp-permissions`、`index-permissions`、`settings-store`、`log-service`、`storage`、`self-update`、`sync-service`、`plugins-dir`、`plugin-data`、`inbox`、`reveal`。
+- 前端 `minimax-plugin-marketplace/miniapp/client/index.html` + `css/`（tokens/base/layout/components/views）+ `js/`（main/state/api/request-queue/dom/icons/models/audit/feedback/theme/color-picker/slider/scrollbar/picker/dialogs/markdown/shell/refresh-button/update-indicator + `i18n/` + `views/`（market/installed/backups/sources/drawer/settings/logs））。
+- `tests/`（仓库根，不随插件发布）：`server.test.mjs`、`helpers.mjs`、`real-state.mjs`、`fixtures/` 与 `suites/`（42 套件 138 项）。
 - `examples/`：示例源索引与仓库清单。
 
 ## 硬性红线
@@ -49,7 +49,7 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z  # 发布：推�
 - `zh.js` 与 `en.js` 键集合必须一致；渲染路径不得硬编码中文；后端错误码必须在前端 `errors.<code>` 提供中英映射。
 - 安全边界不得放宽：请求信任校验（Host/Origin/X-Requested-With）、`safeFetch` SSRF 防护、下载/ZIP/路径校验、安装标识、拒绝带凭据的 URL（详见 [docs/api-and-security.md](docs/api-and-security.md)）。
 - 日志绝不记录 Token、Authorization 头或设置请求体（设置只记字段名）（详见 [docs/api-and-security.md](docs/api-and-security.md)）。
-- managed/external 边界：只有带合法安装标识的插件可更新/卸载，外部安装插件不得覆写；自我更新固定使用官方仓库（详见 [docs/usage.md](docs/usage.md)、[docs/development.md](docs/development.md)）。
+- managed/external 边界：只有带合法安装标识（marker + 归属见证）的插件可更新/卸载，外部安装插件不得覆写；直接安装必须先预览并使用一次性 `previewToken`；插件包不得自带保留的归属见证文件；自我更新固定使用官方仓库（详见 [docs/usage.md](docs/usage.md)、[docs/development.md](docs/development.md)）。
 - 设置页不放说明性 hint，不用原生 `<input type="color">`，消息提示无常驻状态栏；保留 `success`/`warning`/`danger` 语义色（详见 [docs/ui-and-settings.md](docs/ui-and-settings.md)、[docs/settings.md](docs/settings.md)）。
 - 版本同步：修改版本号时同步 manifest、`package.json`、health `VERSION`、README、docs 与测试断言，并运行 `node scripts/check-version.mjs`。
 - 测试不得写真实 MiniMax Code 数据目录或访问真实网络，使用临时目录与本地 fixture。

@@ -119,7 +119,7 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
       if (url === '/api/sources' && method === 'GET') {
         return jsonResponse(200, { ok: true, sources: [sourcePayload] });
       }
-      if (url === '/api/catalog' && method === 'GET') {
+      if (url.indexOf('/api/catalog') === 0 && method === 'GET') {
         return jsonResponse(200, { ok: true, items: [] });
       }
       if (url === '/api/installed' && method === 'GET') {
@@ -132,7 +132,7 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
         return jsonResponse(200, { ok: true, dirs: [], totalSizeBytes: 0 });
       }
       if (url === '/api/about' && method === 'GET') {
-        return jsonResponse(200, { ok: true, name: 'minimax-plugin-marketplace', displayName: '插件市场', version: '1.3.1', description: 'demo', repoUrl: 'https://github.com/fangfuzha/minimax-plugin-marketplace' });
+        return jsonResponse(200, { ok: true, name: 'minimax-plugin-marketplace', displayName: '插件市场', version: '1.4.0', description: 'demo', repoUrl: 'https://github.com/fangfuzha/minimax-plugin-marketplace' });
       }
       if (url === '/api/logs?limit=200' && method === 'GET') {
         return jsonResponse(200, { ok: true, entries: [], total: 0 });
@@ -273,8 +273,8 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     assert.deepEqual(requests.map((item) => item.method + ' ' + item.url), [
       'POST /api/sources/refresh',
       'GET /api/sources',
-      'GET /api/catalog',
-      'GET /api/catalog?q=demo',
+      'GET /api/catalog?mode=cacheOnly',
+      'GET /api/catalog?q=demo&mode=cacheOnly',
       'GET /api/installed',
     ]);
     assert.equal(ui.refreshing, false);
@@ -305,7 +305,7 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     assert.deepEqual(requests.map((item) => item.method + ' ' + item.url), [
       'POST /api/sources/refresh',
       'GET /api/sources',
-      'GET /api/catalog',
+      'GET /api/catalog?mode=sync',
       'GET /api/installed',
     ]);
     assert.equal(ui.status.key, 'status.reloadedSources');
@@ -322,7 +322,7 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     assert.deepEqual(requests.map((item) => item.method + ' ' + item.url), [
       'POST /api/sources/refresh',
       'GET /api/sources',
-      'GET /api/catalog',
+      'GET /api/catalog?mode=sync',
       'GET /api/installed',
     ]);
     assert.equal(ui.status.key, 'status.reloadSourcesFailed');
@@ -488,7 +488,68 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     requests.length = 0;
     viewState.source = 'child1';
     await marketView.loadCatalog();
-    assert.ok(requests.some((item) => item.url === '/api/catalog?source=child1'), 'catalog is queried by child id');
+    assert.ok(requests.some((item) => item.url === '/api/catalog?source=child1&mode=cacheOnly'), 'catalog is queried by child id');
+
+    // Permission filter: picker options, request parameters, persistence and card pills.
+    viewState.q = '';
+    viewState.category = '';
+    viewState.source = '';
+    viewState.permission = 'all';
+    marketView.renderPermissionOptions();
+    const permMenu = globalThis.document.getElementById('market-permission-menu');
+    const permValue = globalThis.document.getElementById('market-permission-value');
+    assert.ok(permMenu.innerHTML.includes('data-value="has"') && permMenu.innerHTML.includes('data-value="zero"') && permMenu.innerHTML.includes('data-value="unknown"'), 'permission picker lists all four filters');
+    assert.equal(permValue.textContent, '全部权限', 'permission picker defaults to all');
+    requests.length = 0;
+    await marketView.loadCatalog();
+    assert.ok(requests.some((item) => item.url === '/api/catalog?mode=sync'), 'default catalog request carries no permission parameters');
+    assert.equal(requests.some((item) => item.url.indexOf('permission=') !== -1), false, 'all never sends permission or withPermissions');
+    viewState.permission = 'has';
+    requests.length = 0;
+    await marketView.loadCatalog();
+    assert.ok(requests.some((item) => item.url === '/api/catalog?permission=has&withPermissions=1&mode=cacheOnly'), 'permission filter requests permission fields');
+    stateModule.saveViewNow();
+    assert.equal(JSON.parse(storage.get(stateModule.KEY_VIEW)).permission, 'has', 'permission filter is persisted');
+    viewState.permission = 'all';
+    marketView.renderPermissionOptions();
+
+    data.catalogLoaded = true;
+    data.catalogFetching = false;
+    data.catalog = [
+      { name: 'perm-high-item', displayName: 'Perm High', sourceId: 'src1', sourceName: 'Src One', latestVersion: '1.0.0', versions: ['1.0.0'], permissionsAudit: { permissions: [{ id: 'agent:run', risk: 'high' }], permissionsValid: true, permissionsKnown: true }, permissionsFrom: 'index' },
+      { name: 'perm-none-item', displayName: 'Perm None', sourceId: 'src1', sourceName: 'Src One', latestVersion: '1.0.0', versions: ['1.0.0'], permissionsAudit: { permissions: [], permissionsValid: true, permissionsKnown: true }, permissionsFrom: 'index' },
+      { name: 'perm-unknown-item', displayName: 'Perm Unknown', sourceId: 'src1', sourceName: 'Src One', latestVersion: '1.0.0', versions: ['1.0.0'], permissionsAudit: null, permissionsFrom: null }
+    ];
+    marketView.renderMarket();
+    const permGrid = globalThis.document.getElementById('market-grid');
+    assert.ok(permGrid.innerHTML.includes('pill-danger') && permGrid.innerHTML.includes('1 项权限'), 'known permissions use the highest-risk pill');
+    assert.ok(permGrid.innerHTML.includes('pill-success') && permGrid.innerHTML.includes('无额外权限'), 'empty permissions use the success pill');
+    assert.ok(permGrid.innerHTML.includes('权限未核实'), 'unknown permissions use the muted pill');
+    const cardHtml = permGrid.innerHTML;
+    assert.ok(cardHtml.includes('<span class="pill pill-muted card-version">v1.0.0</span>'), 'market cards show the version pill');
+    assert.ok(cardHtml.indexOf('card-badges') < cardHtml.indexOf('card-version'), 'version pill sits in the bottom-right badges');
+    const cardTops = cardHtml.match(/<div class="card-top">[\s\S]*?<p class="card-desc">/g) || [];
+    assert.ok(cardTops.length === 3 && cardTops.every((top) => !top.includes('card-version')), 'top row no longer carries the version');
+
+    // Card badges de-duplicate the version: one plain version pill, status pills carry no latest version.
+    data.catalog = [
+      { name: 'same-version-item', displayName: 'Same Version', sourceId: 'src1', sourceName: 'Src One', latestVersion: '1.0.0', versions: ['1.0.0'], installedVersion: '1.0.0' },
+      { name: 'old-version-item', displayName: 'Old Version', sourceId: 'src1', sourceName: 'Src One', latestVersion: '1.1.0', versions: ['1.1.0', '1.0.0'], installedVersion: '1.0.0' },
+      { name: 'not-installed-item', displayName: 'Not Installed', sourceId: 'src1', sourceName: 'Src One', latestVersion: '2.0.0', versions: ['2.0.0'] }
+    ];
+    marketView.renderMarket();
+    const badgeGrid = globalThis.document.getElementById('market-grid').innerHTML;
+    const badgeCards = badgeGrid.match(/<article class="plugin-card">[\s\S]*?<\/article>/g) || [];
+    const cardOf = (name) => badgeCards.find((card) => card.includes('data-name="' + name + '"')) || '';
+    const sameCard = cardOf('same-version-item');
+    assert.equal((sameCard.match(/v1\.0\.0/g) || []).length, 1, 'installed-at-latest card shows the version only once');
+    assert.ok(sameCard.includes('>已安装</span>') && !sameCard.includes('已安装 v1.0.0'), 'installed-at-latest card shows a plain installed pill');
+    const oldCard = cardOf('old-version-item');
+    assert.ok(oldCard.includes('<span class="pill pill-muted card-version">v1.1.0</span>') && oldCard.includes('已安装 v1.0.0') && oldCard.includes('>可更新</span>'), 'outdated card shows latest, installed and update pills');
+    assert.equal((oldCard.match(/v1\.1\.0/g) || []).length, 1, 'outdated card repeats the latest version only in the version pill');
+    assert.equal(oldCard.includes('可更新至'), false, 'outdated card does not repeat the latest version in the update pill');
+    const freshCard = cardOf('not-installed-item');
+    assert.ok(freshCard.includes('<span class="pill pill-muted card-version">v2.0.0</span>') && !freshCard.includes('已安装'), 'not-installed card shows only the version pill');
 
     // A persisted filter pointing at a subscription id is cleared and saved.
     viewState.source = 'list1';
@@ -501,7 +562,7 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     requests.length = 0;
     await sourcesView.loadSources();
     assert.equal(viewState.source, '');
-    assert.ok(requests.some((item) => item.url === '/api/catalog'), 'stale filter triggers an unfiltered catalog reload');
+    assert.ok(requests.some((item) => item.url === '/api/catalog?mode=sync'), 'stale filter triggers an unfiltered catalog reload');
 
     // 6) Single source refresh posts to the per-source route then reloads sources, catalog and installed.
     viewState.tab = 'sources';
@@ -530,7 +591,7 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     assert.deepEqual(requests.map((item) => item.method + ' ' + item.url), [
       'POST /api/sources/src1/refresh',
       'GET /api/sources',
-      'GET /api/catalog',
+      'GET /api/catalog?mode=sync',
       'GET /api/installed',
     ]);
     assert.equal(ui.status.key, 'status.sourceRefreshed');
@@ -574,6 +635,20 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     assert.equal(models.normalizeInstallResult({ ok: true, inboxEntry: 'demo-2.0.0' }, 'inbox').inboxEntry, 'demo-2.0.0', 'install result keeps the preview entry name');
     assert.equal(models.normalizeInstallResult({ ok: true }, 'inbox').inboxEntry, '', 'missing preview entry name becomes an empty string');
 
+    assert.equal(viewState.drawer.tab, 'install', 'drawer opens on the install tab');
+    let drawerHtml = globalThis.document.getElementById('drawer').innerHTML;
+    assert.ok(drawerHtml.includes('class="drawer-overview"') && drawerHtml.indexOf('drawer-overview') < drawerHtml.indexOf('drawer-nav'), 'overview renders above the tab navigation');
+    assert.ok(!drawerHtml.includes('drawer-pane-overview') && !drawerHtml.includes('drawer-pane-versions'), 'overview and versions are no longer panes');
+    assert.ok(drawerHtml.includes('id="drawer-pane-install"') && drawerHtml.includes('data-picker-id="version-select"') && drawerHtml.includes('data-action="install-inbox"') && drawerHtml.includes('data-action="install-direct"'), 'install pane holds the version picker and install actions');
+    assert.ok(!drawerHtml.includes('id="drawer-tab-readme"'), 'no README tab without a readme URL');
+    drawerView.setDrawerTab('package');
+    assert.equal(viewState.drawer.tab, 'package');
+    drawerView.setDrawerTab('overview');
+    assert.equal(viewState.drawer.tab, 'install', 'legacy overview tab falls back to install');
+    drawerView.setDrawerTab('versions');
+    assert.equal(viewState.drawer.tab, 'install', 'legacy versions tab falls back to install');
+    drawerView.setDrawerTab('readme');
+    assert.equal(viewState.drawer.tab, 'install', 'README tab falls back when the plugin has no README');
     drawerView.setDrawerTab('install');
     let installHtml = globalThis.document.getElementById('drawer').innerHTML;
     assert.ok(!installHtml.includes('data-action="open-inbox"'), 'no open button when the selected version was not downloaded');
@@ -625,15 +700,38 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     assert.ok(installHtml.includes('data-focus-key="open-inbox-result"') && installHtml.includes('data-entry="demo-2.0.0"'), 'result shortcut reuses the install entry');
     assert.equal(ui.status.key, 'status.installInboxDone');
 
-    // Direct install keeps its own copy and never shows the preview shortcut.
+    // Direct install is two-phase: a preview with the permission audit, then a confirmed apply.
     viewState.drawer.detail.inbox = { versions: [], entries: [] };
     viewState.drawer.installResult = null;
     viewState.drawer.confirm = 'demo';
-    nextHandler = () => jsonResponse(200, { ok: true, mode: 'direct', name: 'demo', version: '2.0.0', path: 'C:/plugins/demo' });
+    nextHandler = () => jsonResponse(200, {
+      ok: true, previewToken: 'preview-token', sourceId: 's1', name: 'demo', version: '2.0.0', intent: 'install',
+      installedVersion: null, archiveSha256: 'abc', size: 1024, fileCount: 3,
+      manifest: { name: 'demo', displayName: 'Demo', version: '2.0.0' }, permissions: {},
+      permissionsAudit: { permissions: [{ domain: 'agent', item: 'run', id: 'agent:run', risk: 'high' }], permissionsValid: true, permissionsKnown: true, permissionsDeclaration: {}, unknownPermissions: [] },
+      warnings: [], minHostVersion: '3.1.20', sourceCommit: 'abcdef1234567890', targetRevision: 't1', sourceRevision: 's1', expiresAt: '2026-01-01T00:00:00Z'
+    });
     await drawerView.runInstall('direct');
+    assert.equal(ui.pendingInstallPreview && ui.pendingInstallPreview.previewToken, 'preview-token', 'direct install preview stays in memory');
+    const previewDialogHtml = globalThis.document.getElementById('confirm-dialog').innerHTML;
+    assert.ok(previewDialogHtml.includes('权限审计') && previewDialogHtml.includes('高风险') && previewDialogHtml.includes('agent:run'), 'preview dialog shows the permission audit and risk');
+    assert.ok(previewDialogHtml.includes('3.1.20') && previewDialogHtml.includes('abcdef123456'), 'preview dialog shows the host version and the truncated commit');
+    nextHandler = () => jsonResponse(200, { ok: true, mode: 'direct', action: 'installed', name: 'demo', version: '2.0.0', path: 'C:/plugins/demo' });
+    await drawerView.applyInstallPreview();
+    assert.equal(ui.pendingInstallPreview, null, 'preview is cleared after apply');
     installHtml = globalThis.document.getElementById('drawer').innerHTML;
     assert.equal((installHtml.match(/data-action="open-inbox"/g) || []).length, 0, 'direct install result has no preview shortcut');
     assert.ok(installHtml.includes('已直接安装'), 'direct result keeps its own title');
+
+    // README tab appears and loads only when the detail exposes a readme URL.
+    nextHandler = () => jsonResponse(200, { ok: true, url: 'https://example.test/readme.md', content: '# Demo' });
+    viewState.drawer.detail.readmeUrl = 'https://example.test/readme.md';
+    drawerView.setDrawerTab('readme');
+    assert.equal(viewState.drawer.tab, 'readme', 'README tab is available when the plugin provides one');
+    await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+    const readmeHtml = globalThis.document.getElementById('drawer').innerHTML;
+    assert.ok(readmeHtml.includes('drawer-tab-readme') && readmeHtml.includes('drawer-pane-readme') && readmeHtml.includes('md-heading'), 'README pane renders the fetched markdown');
+    drawerView.setDrawerTab('install');
     drawerView.closeDrawer();
 
     // One in-flight row action locks every installed row so two operations cannot race.
@@ -653,6 +751,23 @@ test('client refresh button: hidden on market, sources reload posts refresh-all 
     installedView.renderInstalled();
     const reenabledTags = globalThis.document.getElementById('installed-list').innerHTML.match(/<button[^>]*data-action="update-plugin"[^>]*>/g) || [];
     assert.ok(reenabledTags.some((tag) => !tag.includes('disabled')), 'row actions re-enabled after the operation finishes');
+
+    // Installed entries render as cards in a responsive grid with one action set per card.
+    const installedCardsHtml = globalThis.document.getElementById('installed-list').innerHTML;
+    const installedCards = installedCardsHtml.match(/<article class="installed-card">[\s\S]*?<\/article>/g) || [];
+    assert.equal(installedCards.length, 2, 'each installed entry renders one card');
+    assert.ok(installedCards.every((card) => card.includes('class="installed-heading"') && card.includes('class="installed-meta"') && card.includes('class="installed-actions"')), 'cards keep heading, meta and action areas');
+    assert.ok(installedCards.every((card) => /data-focus-key="update-/.test(card) && /data-focus-key="reveal-/.test(card) && /data-focus-key="uninstall-/.test(card)), 'managed cards keep every action focus key');
+    assert.ok(installedCards.every((card) => card.indexOf('installed-name') < card.indexOf('installed-meta')), 'card title comes before the meta line');
+
+    // An externally installed plugin gets a card with only the detail action and the external note.
+    data.installed = [{ name: 'ext', version: '3.0.0', displayName: 'External One', managed: false, disabled: null }];
+    installedView.renderInstalled();
+    const externalHtml = globalThis.document.getElementById('installed-list').innerHTML;
+    assert.ok(externalHtml.includes('<article class="installed-card">') && externalHtml.includes('>外部安装</span>'), 'external plugin renders a card with its badge');
+    assert.ok(externalHtml.includes('data-action="reveal-plugin"') && externalHtml.includes('data-focus-key="reveal-ext"'), 'external card keeps the detail action');
+    assert.equal(externalHtml.includes('data-action="update-plugin"') || externalHtml.includes('data-action="uninstall-request"'), false, 'external card offers no update or uninstall');
+    assert.ok(externalHtml.includes('外部安装的插件仅可查看'), 'external card keeps its explanatory note');
 
     // A malformed catalog response keeps the existing list instead of wiping the cache.
     data.catalogAll = [{ name: 'keep', displayName: 'Keep', versions: ['1.0.0'], latestVersion: '1.0.0', sourceId: 'src1' }];

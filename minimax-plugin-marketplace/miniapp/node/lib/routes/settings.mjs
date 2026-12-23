@@ -13,6 +13,8 @@ const SETTINGS_FIELDS = Object.freeze([
   'autoCleanDownloads',
   'autoSyncIntervalMinutes',
   'autoUpdateInstalled',
+  'maxBackupsPerPlugin',
+  'downloadMethod',
   'selfUpdateEnabled',
 ]);
 
@@ -38,17 +40,26 @@ function parseOpenUrl(raw) {
   return parsed;
 }
 
+const SOURCE_SETTING_FIELDS = Object.freeze([
+  'githubProxyUrls',
+  'githubProxyUrl',
+  'githubToken',
+  'githubTokenClear',
+]);
+
 function settingsPayload(options) {
   return {
     ok: true,
     settings: options.settingsStore.publicSettings(),
     sync: options.syncService.getSummary(),
+    sourceRevision: options.coordination.sourceRevision(),
   };
 }
 
 export function registerSettingsRoutes(router) {
   router.get(exact('/api/settings'), async ({ response, options }) => {
-    sendJson(response, 200, settingsPayload(options));
+    const payload = await options.coordination.read(() => settingsPayload(options));
+    sendJson(response, 200, payload);
   });
 
   router.post(exact('/api/settings'), async ({ request, response, options }) => {
@@ -56,10 +67,15 @@ export function registerSettingsRoutes(router) {
     try {
       const body = await readJsonBody(request);
       fields = SETTINGS_FIELDS.filter((key) => body[key] !== undefined);
-      await options.settingsStore.update(body);
-      options.syncService?.reschedule?.();
+      const payload = await options.coordination.write(async () => {
+        await options.settingsStore.update(body);
+        // 来源相关设置变化后让所有在途下载/预览的 sourceRevision 失效。
+        if (SOURCE_SETTING_FIELDS.some((key) => fields.includes(key))) options.coordination.invalidateSource();
+        options.syncService?.reschedule?.();
+        return settingsPayload(options);
+      });
       await logEvent(options.logs, 'info', 'settings', 'settings saved', { fields });
-      sendJson(response, 200, settingsPayload(options));
+      sendJson(response, 200, payload);
     } catch (err) {
       await logEvent(options.logs, 'warn', 'settings', 'settings save failed', { fields, code: logErrorCode(err) });
       throw err;

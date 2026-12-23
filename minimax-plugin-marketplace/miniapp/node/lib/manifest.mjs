@@ -1,6 +1,7 @@
 import { extname } from 'node:path';
 import { MarketplaceError } from './errors.mjs';
 import { collectPluginPermissions, readJsonFile } from './manifest-permissions.mjs';
+import { OWNERSHIP_ATTESTATION_FILENAME } from './ownership.mjs';
 import { PLUGIN_NAME_RE, checkPackagePath, isPlainObject } from './paths.mjs';
 import { isSemver } from './semver.mjs';
 
@@ -151,6 +152,18 @@ export async function validatePluginManifest(manifest, { rootDir, fileSet, expec
 }
 
 export async function validateExtractedPackage({ rootDir, entries, expectedName }) {
+  // 归属见证由插件市场在安装时生成；包内自带同名的明文见证一律拒绝（大小写不敏感）。
+  const reservedName = OWNERSHIP_ATTESTATION_FILENAME.toLowerCase();
+  for (const entry of entries) {
+    const firstSegment = String(entry.path).split('/')[0];
+    if (firstSegment.toLowerCase() === reservedName) {
+      throw new MarketplaceError(
+        'invalid-manifest',
+        '包根包含保留的归属见证文件 ' + OWNERSHIP_ATTESTATION_FILENAME + '，拒绝安装',
+        400,
+      );
+    }
+  }
   const fileSet = new Set(entries.filter((entry) => !entry.isDirectory).map((entry) => entry.path));
   if (!fileSet.has(MANIFEST_PATH)) {
     throw new MarketplaceError('missing-manifest', '包根缺少 ' + MANIFEST_PATH, 400);

@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { MARKER_FILENAME } from '../../minimax-plugin-marketplace/miniapp/node/lib/markers.mjs';
-import { api, state } from '../fixtures/marketplace-server.mjs';
+import { api, installDirect, previewInstall, state } from '../fixtures/marketplace-server.mjs';
+import { writeFixturePlugin } from '../fixtures/package-builders.mjs';
 
 test('install inbox: unpack to inbox, failures leave no residue', async () => {
   const { sourceMainId, sourceNegId, dataDir, pluginsDir } = state;
@@ -111,58 +112,67 @@ test('install inbox: unpack to inbox, failures leave no residue', async () => {
   assert.deepEqual(inboxAfterFail.filter((name) => name.startsWith('.')), [], 'no staging residue after failed inbox install');
 });
 
-test('install direct: confirm guard, atomic write, already-installed, installed scan', async () => {
+test('install direct: preview token guard, atomic write, target intents, installed scan', async () => {
   const { sourceMainId, sourceNegId, pluginsDir } = state;
-  const noConfirm = await api('POST', '/api/install', {
+  const noToken = await api('POST', '/api/install', {
     sourceId: sourceMainId,
     name: 'demo-plugin',
     version: '1.0.0',
     mode: 'direct',
   });
-  assert.equal(noConfirm.status, 400);
-  assert.equal(noConfirm.body.error.code, 'confirm-required');
+  assert.equal(noToken.status, 409);
+  assert.equal(noToken.body.error.code, 'confirmation-required');
 
-  const wrongConfirm = await api('POST', '/api/install', {
-    sourceId: sourceMainId,
-    name: 'demo-plugin',
-    version: '1.0.0',
-    mode: 'direct',
-    confirm: 'other-plugin',
-  });
-  assert.equal(wrongConfirm.status, 400);
-  assert.equal(wrongConfirm.body.error.code, 'confirm-required');
-  assert.equal(existsSync(join(pluginsDir, 'demo-plugin')), false);
-
-  const badDirect = await api('POST', '/api/install', {
-    sourceId: sourceNegId,
-    name: 'traversal-plugin',
-    version: '1.0.0',
-    mode: 'direct',
-    confirm: 'traversal-plugin',
-  });
+  const badDirect = await previewInstall(sourceNegId, 'traversal-plugin', '1.0.0');
   assert.equal(badDirect.status, 400);
   assert.equal(badDirect.body.error.code, 'invalid-entry-path');
   assert.equal(existsSync(join(pluginsDir, 'traversal-plugin')), false);
   if (existsSync(pluginsDir)) {
     const left = await readdir(pluginsDir);
-    assert.deepEqual(left.filter((name) => name.startsWith('.')), [], 'no staging residue after failed direct install');
+    assert.deepEqual(left.filter((entry) => entry.startsWith('.')), [], 'no staging or preview residue after failed preview');
   }
 
-  const direct = await api('POST', '/api/install', {
-    sourceId: sourceMainId,
-    name: 'demo-plugin',
-    version: '1.0.0',
+  // 已存在的非市场目录：保持 already-installed，不覆盖。
+  const externalDir = await writeFixturePlugin(pluginsDir, 'demo-plugin', '0.0.1');
+  try {
+    const blocked = await previewInstall(sourceMainId, 'demo-plugin', '1.0.0');
+    assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+    assert.equal(blocked.body.error.code, 'already-installed');
+  } finally {
+    await rm(externalDir, { recursive: true, force: true });
+  }
+
+  const goodPreview = await previewInstall(sourceMainId, 'demo-plugin', '1.0.0');
+  assert.equal(goodPreview.status, 200, JSON.stringify(goodPreview.body));
+  assert.equal(goodPreview.body.intent, 'install');
+  assert.equal(goodPreview.body.installedVersion, null);
+  assert.equal(goodPreview.body.name, 'demo-plugin');
+  assert.match(goodPreview.body.targetRevision, /^absent$/);
+  assert.ok(goodPreview.body.sourceRevision);
+  assert.equal(typeof goodPreview.body.expiresAt, 'string');
+
+  const wrongConfirm = await api('POST', '/api/install', {
+    previewToken: goodPreview.body.previewToken,
+    confirm: 'other-plugin',
     mode: 'direct',
-    confirm: 'demo-plugin',
   });
+  assert.equal(wrongConfirm.status, 400);
+  assert.equal(wrongConfirm.body.error.code, 'confirm-required');
+
+  const direct = await installDirect(sourceMainId, 'demo-plugin', '1.0.0');
   assert.equal(direct.status, 200, JSON.stringify(direct.body));
   assert.equal(direct.body.ok, true);
   assert.equal(direct.body.mode, 'direct');
+  assert.equal(direct.body.action, 'installed');
+  assert.equal(direct.body.backupId, null);
+  assert.ok(direct.body.targetRevision);
+  assert.ok(direct.body.sourceRevision);
   assert.equal(direct.body.inboxEntry, undefined, 'direct installs do not report an inbox entry');
   const targetDir = join(pluginsDir, 'demo-plugin');
   assert.equal(direct.body.path, targetDir);
   assert.equal(existsSync(join(targetDir, '.minimax-plugin', 'plugin.json')), true);
   assert.equal(existsSync(join(targetDir, 'icon.png')), true);
+  assert.equal(existsSync(join(targetDir, '.minimax-plugin-marketplace.attestation')), true);
   const writtenManifest = JSON.parse(await readFile(join(targetDir, '.minimax-plugin', 'plugin.json'), 'utf8'));
   assert.equal(writtenManifest.name, 'demo-plugin');
   assert.equal(writtenManifest.version, '1.0.0');
@@ -174,12 +184,16 @@ test('install direct: confirm guard, atomic write, already-installed, installed 
   assert.equal(installed.body.pluginsDir, pluginsDir);
   assert.equal(installed.body.items.length, 1);
   assert.ok(Array.isArray(installed.body.installed));
+  assert.ok(Array.isArray(installed.body.pendingActions));
+  assert.ok(installed.body.pendingActions.some((action) => action.type === 'installed' && action.name === 'demo-plugin'));
+  assert.ok(installed.body.sourceRevision);
   const item = installed.body.items[0];
   assert.equal(item.name, 'demo-plugin');
   assert.equal(item.version, '1.0.0');
   assert.equal(item.displayName, 'Demo Plugin');
   assert.equal(item.path, targetDir);
   assert.equal(item.disabled, null, 'no sqlite db in temp pluginsDir parent -> disabled null');
+  assert.ok(item.targetRevision);
 
   const catalog = await api('GET', '/api/catalog');
   const demo = catalog.body.items.find((entry) => entry.name === 'demo-plugin');
@@ -187,16 +201,17 @@ test('install direct: confirm guard, atomic write, already-installed, installed 
   const detail = await api('GET', '/api/plugin/' + sourceMainId + '/demo-plugin');
   assert.equal(detail.body.plugin.installedVersion, '1.0.0');
 
+  const rePreview = await previewInstall(sourceMainId, 'demo-plugin', '1.0.0');
+  assert.equal(rePreview.status, 200, JSON.stringify(rePreview.body));
+  assert.equal(rePreview.body.intent, 'reinstall');
+  assert.equal(rePreview.body.installedVersion, '1.0.0');
   const again = await api('POST', '/api/install', {
-    sourceId: sourceMainId,
-    name: 'demo-plugin',
-    version: '1.1.0',
-    mode: 'direct',
+    previewToken: rePreview.body.previewToken,
     confirm: 'demo-plugin',
+    mode: 'direct',
   });
-  assert.equal(again.status, 409);
-  assert.equal(again.body.ok, false);
-  assert.equal(again.body.error.code, 'already-installed');
-  assert.equal(again.body.error.installedVersion, '1.0.0');
+  assert.equal(again.status, 200, JSON.stringify(again.body));
+  assert.equal(again.body.action, 'reinstalled');
+  assert.ok(again.body.backupId);
   assert.deepEqual(await readdir(pluginsDir), ['demo-plugin']);
 });

@@ -14,6 +14,7 @@ export function registerSourceRoutes(router) {
       const body = await readJsonBody(request);
       urlForLog = sanitizeUrlForLog(body?.url);
       const source = await options.store.add(body.url);
+      options.coordination.invalidateSource();
       await logEvent(options.logs, source?.error ? 'warn' : 'info', 'source', 'source added', {
         sourceId: source?.id ?? null,
         kind: source?.kind ?? null,
@@ -61,6 +62,7 @@ export function registerSourceRoutes(router) {
       }
     }
     const failed = errors.length;
+    options.coordination.invalidateSource();
     await logEvent(options.logs, failed > 0 ? 'warn' : 'info', 'source', 'sources refreshed all', {
       refreshed,
       failed,
@@ -73,6 +75,7 @@ export function registerSourceRoutes(router) {
     const id = decodeSegment(params[1]);
     try {
       const result = await options.store.remove(id);
+      options.coordination.invalidateSource();
       await logEvent(options.logs, 'info', 'source', 'source removed', { sourceId: result.id });
       sendJson(response, 200, { ok: true, id: result.id });
     } catch (err) {
@@ -87,6 +90,7 @@ export function registerSourceRoutes(router) {
     if (action === 'refresh') {
       try {
         const source = await options.store.refresh(id);
+        options.coordination.invalidateSource();
         await logEvent(options.logs, source?.error ? 'warn' : 'info', 'source', 'source refreshed', {
           sourceId: source?.id ?? id,
           kind: source?.kind ?? null,
@@ -104,6 +108,7 @@ export function registerSourceRoutes(router) {
     try {
       const body = await readJsonBody(request);
       const source = await options.store.setEnabled(id, body.enabled);
+      options.coordination.invalidateSource();
       await logEvent(options.logs, 'info', 'source', source?.enabled ? 'source enabled' : 'source disabled', {
         sourceId: source?.id ?? id,
         enabled: source?.enabled === true,

@@ -296,7 +296,7 @@ test('sources view: groups subscription and repository sources, marks built-in, 
         body = { ok: true, source: { id: 'builtin-repo-list:alpha00001', url: 'https://github.com/acme/alpha-repo', repoUrl: 'https://github.com/acme/alpha-repo', kind: 'index', name: 'Alpha 仓库源', author: 'alpha', enabled: true, error: null, entryCount: 2, lastFetchedAt: '2026-12-18T00:00:00Z' } };
       } else if (url === '/api/sources' && method === 'GET') {
         body = { ok: true, sources: [builtin] };
-      } else if (url === '/api/catalog' && method === 'GET') {
+      } else if (url.indexOf('/api/catalog') === 0 && method === 'GET') {
         body = { ok: true, items: [] };
       } else if (url === '/api/installed' && method === 'GET') {
         body = { ok: true, items: [] };
@@ -310,7 +310,7 @@ test('sources view: groups subscription and repository sources, marks built-in, 
       assert.deepEqual(requests, [
         'POST /api/sources/builtin-repo-list%3Aalpha00001/refresh',
         'GET /api/sources',
-        'GET /api/catalog',
+        'GET /api/catalog?mode=sync',
         'GET /api/installed',
       ]);
       assert.equal(stateModule.ui.status.key, 'status.sourceRefreshed');

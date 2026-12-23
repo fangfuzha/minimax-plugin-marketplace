@@ -1,30 +1,53 @@
-import { state, data, ui, firstText, formatBytes, formatDateTime, saveViewNow, rememberDetail } from '../state.js';
+import { state, data, ui, hooks, firstText, formatBytes, formatDateTime, saveViewNow, rememberDetail } from '../state.js';
 import { $, esc, iconHtml, loadingHtml, stateBoxHtml, captureFocusKey, focusKey, syncAppInert, tabButtonHtml } from '../dom.js';
 import { ICONS } from '../icons.js';
 import { t, errorText, errVar, mappedError } from '../i18n/index.js';
-import { apiFetch, unwrap, makeError } from '../api.js';
+import { apiFetch, queuedFetch, unwrap, makeError, validateDetailResponse, validatePreviewResponse, validateApplyResponse } from '../api.js';
 import { normalizeDetail, normalizeInstallResult, installedByName } from '../models.js';
 import { clearFailure, reportFailure, setStatus } from '../feedback.js';
 import { loadInstalled } from './installed.js';
 import { loadCatalog } from './market.js';
 import { renderMarkdown } from '../markdown.js';
 import { pickerHtml, closePicker } from '../picker.js';
+import { permissionAuditHtml } from '../audit.js';
+import { renderConfirmDialog } from '../dialogs.js';
 
 function makeDrawer(sourceId, name, version) {
   return {
     sourceId: sourceId, name: name, version: version || null,
     loading: true, error: null, detail: null, cachedNotice: false,
     inspect: null, inspectError: null, installResult: null, installError: null,
-    busy: null, confirm: '', tab: 'overview', inboxOpenBusy: false,
+    busy: null, confirm: '', tab: 'install', inboxOpenBusy: false, sourceRevision: null, snapshotRevision: null,
     readme: { status: 'idle', url: '', content: '', error: null }
   };
 }
 var drawerRequestSeq = 0;
+var drawerRequestController = null;
+var readmeController = null;
+var installPreviewController = null;
+function abortDrawerRequest() {
+  if (drawerRequestController) { try { drawerRequestController.abort(); } catch (e) {} drawerRequestController = null; }
+}
+function abortReadme() {
+  if (readmeController) { try { readmeController.abort(); } catch (e) {} readmeController = null; }
+}
+function clearPendingInstallPreview() {
+  if (!ui.pendingInstallPreview) return false;
+  ui.pendingInstallPreview = null;
+  ui.installPreviewBusy = false;
+  renderConfirmDialog();
+  return true;
+}
 async function openDrawer(sourceId, name, requestedVersion) {
   if (!sourceId || !name) return;
+  clearPendingInstallPreview();
+  abortDrawerRequest();
+  abortReadme();
   closeVersionPicker();
   if (!state.drawer) ui.lastFocus = document.activeElement;
   var requestToken = ++drawerRequestSeq;
+  var controller = typeof AbortController === 'function' ? new AbortController() : null;
+  drawerRequestController = controller;
   state.drawer = makeDrawer(sourceId, name, requestedVersion);
   state.drawer.requestToken = requestToken;
   ui.focusDrawer = 'drawer-close';
@@ -35,9 +58,14 @@ async function openDrawer(sourceId, name, requestedVersion) {
     return !!(state.drawer && state.drawer.requestToken === requestToken);
   }
   try {
-    var payload = await apiFetch('/api/plugin/' + encodeURIComponent(sourceId) + '/' + encodeURIComponent(name));
+    var payload = await queuedFetch('/api/plugin/' + encodeURIComponent(sourceId) + '/' + encodeURIComponent(name), { queue: 'detail', signal: controller ? controller.signal : null });
     if (!isCurrent()) return;
-    var detail = normalizeDetail(payload);
+    var validated = validateDetailResponse(payload);
+    if (state.drawer) {
+      state.drawer.sourceRevision = validated.sourceRevision;
+      state.drawer.snapshotRevision = validated.snapshotRevision;
+    }
+    var detail = normalizeDetail(validated.value);
     if (!detail) throw makeError('BAD_RESPONSE', t('errors.BAD_RESPONSE'), 0, payload);
     if (!isCurrent()) return;
     applyDetail(detail);
@@ -45,6 +73,7 @@ async function openDrawer(sourceId, name, requestedVersion) {
     rememberDetail(key, detail);
   } catch (err) {
     if (!isCurrent()) return;
+    if (err && err.aborted) return;
     var cached = data.detailCache[key] && data.detailCache[key].detail;
     if (cached && cached.entry && cached.versions) {
       applyDetail(cached);
@@ -68,6 +97,7 @@ function applyDetail(detail) {
   d.detail = detail;
   d.loading = false;
   d.error = null;
+  d.tab = normalizeDrawerTab(d.tab, !!detail.readmeUrl);
   var versions = detail.versions || [];
   var next = previous;
   if (!next || versions.indexOf(next) === -1) {
@@ -81,6 +111,10 @@ function applyDetail(detail) {
 }
 function closeDrawer() {
   if (!state.drawer) return;
+  clearPendingInstallPreview();
+  abortDrawerRequest();
+  abortReadme();
+  if (installPreviewController) { try { installPreviewController.abort(); } catch (e) {} installPreviewController = null; }
   closeVersionPicker();
   state.drawer = null;
   clearFailure('detail');
@@ -191,13 +225,21 @@ function inspectHtml(inspect) {
       (mName ? ' <span class="mono">' + esc(mName) + '</span>' : '') + (mVersion ? ' · ' + mVersion : '') + '</p>';
   }
   html += permissionsHtml(inspect.permissions);
+  html += permissionAuditHtml(inspect.permissionsAudit, inspect.minHostVersion, inspect.sourceCommit);
   var warnings = Array.isArray(inspect.warnings) ? inspect.warnings.filter(function (w) {
     if (w === null || w === undefined) return false;
     return typeof w === 'string' ? w.trim() !== '' : true;
   }) : [];
   if (warnings.length) {
     html += '<div class="warn-block"><p class="block-label">' + esc(t('inspect.warnings')) + '</p><ul class="warn-list">' + warnings.map(function (w) {
-      return '<li>' + esc(typeof w === 'string' ? w : errorText(w)) + '</li>';
+      var text = typeof w === 'string' ? w : errorText(w);
+      if (typeof w === 'string') {
+        // Known warning codes get localised; anything else (e.g. size details) stays verbatim.
+        var key = 'inspect.warn.' + w;
+        var localized = t(key);
+        if (localized !== key) text = localized;
+      }
+      return '<li>' + esc(text) + '</li>';
     }).join('') + '</ul></div>';
   }
   return html;
@@ -238,19 +280,18 @@ function installResultHtml(d, res) {
   html += '</div>';
   return html;
 }
-var DRAWER_TABS = ['overview', 'readme', 'versions', 'package', 'install'];
+var DRAWER_TABS = ['install', 'readme', 'package'];
 var DRAWER_TAB_LABELS = {
-  overview: 'detail.tabOverview',
+  install: 'detail.tabInstall',
   readme: 'detail.tabReadme',
-  versions: 'detail.tabVersions',
-  package: 'detail.tabPackage',
-  install: 'detail.tabInstall'
+  package: 'detail.tabPackage'
 };
 var CHECK_MARK = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
 
+// Overview is always shown above the tabs, so legacy overview/versions values fall back to install.
 function normalizeDrawerTab(tab, hasReadme) {
-  if (DRAWER_TABS.indexOf(tab) === -1) return 'overview';
-  if (tab === 'readme' && !hasReadme) return 'overview';
+  if (tab === 'readme' && !hasReadme) return 'install';
+  if (DRAWER_TABS.indexOf(tab) === -1) return 'install';
   return tab;
 }
 function drawerNavHtml(d) {
@@ -326,7 +367,7 @@ function versionPickerHtml(d, detail, versions, entry, installedVersion) {
     menuInnerHtml: menuInnerHtml
   });
 }
-function overviewPaneHtml(d, detail) {
+function overviewHtml(d, detail) {
   var src = detail.source || {};
   var html = '';
   if (d.cachedNotice) html += '<div class="inline-note inline-warning">' + esc(t('detail.cachedNotice')) + '</div>';
@@ -385,12 +426,15 @@ async function loadReadme(d, options) {
   var force = !!(options && options.force);
   if (!d || state.drawer !== d || !d.detail || !d.detail.readmeUrl) return;
   if (!force && (d.readme.status === 'loading' || d.readme.status === 'loaded')) return;
+  abortReadme();
+  var controller = typeof AbortController === 'function' ? new AbortController() : null;
+  readmeController = controller;
   d.readme.status = 'loading';
   d.readme.error = null;
   renderDrawer();
   try {
-    var payload = await apiFetch('/api/plugin/' + encodeURIComponent(d.sourceId) + '/' + encodeURIComponent(d.name) + '/readme');
-    if (state.drawer !== d) return;
+    var payload = await queuedFetch('/api/plugin/' + encodeURIComponent(d.sourceId) + '/' + encodeURIComponent(d.name) + '/readme', { queue: 'detail', signal: controller ? controller.signal : null });
+    if (state.drawer !== d || readmeController !== controller) return;
     var value = unwrap(payload) || {};
     d.readme = {
       status: 'loaded',
@@ -400,7 +444,8 @@ async function loadReadme(d, options) {
     };
     clearFailure('detail');
   } catch (err) {
-    if (state.drawer !== d) return;
+    if (state.drawer !== d || readmeController !== controller) return;
+    if (err && err.aborted) return;
     d.readme.status = 'error';
     d.readme.error = err;
     if (err && err.network) reportFailure('detail', err);
@@ -411,7 +456,7 @@ function retryReadme() {
   var d = state.drawer;
   if (d) loadReadme(d, { force: true });
 }
-function versionsPaneHtml(d, detail, versions, entry, installedVersion) {
+function versionSectionHtml(d, detail, versions, entry, installedVersion) {
   if (!versions.length) return '<p class="muted small">' + esc(t('detail.noVersions')) + '</p>';
   var release = d.version && detail.releases && detail.releases[d.version] && typeof detail.releases[d.version] === 'object' ? detail.releases[d.version] : {};
   var pkg = release.package && typeof release.package === 'object' ? release.package : {};
@@ -436,9 +481,9 @@ function packagePaneHtml(d) {
   }
   return html;
 }
-function installPaneHtml(d, versions) {
+function installPaneHtml(d, detail, versions, entry, installedVersion) {
   if (!versions.length) return '<p class="muted small">' + esc(t('detail.noInstallVersions')) + '</p>';
-  var html = '<p class="install-version muted small">' + esc(t('detail.installVersion', { version: d.version ? 'v' + d.version : '—' })) + '</p>';
+  var html = versionSectionHtml(d, detail, versions, entry, installedVersion);
   var inboxInfo = inboxVersionInfo(d.detail, d.version);
   var inboxActions = '';
   if (inboxInfo.downloaded) inboxActions += openInboxButtonHtml(d, inboxInfo.entry, 'open-inbox-pane');
@@ -464,11 +509,9 @@ function drawerContentHtml(d, detail) {
     if (inst && inst.version) installedVersion = inst.version;
   }
   var active = normalizeDrawerTab(d.tab, !!detail.readmeUrl);
-  return paneHtml('overview', active === 'overview', overviewPaneHtml(d, detail)) +
+  return paneHtml('install', active === 'install', installPaneHtml(d, detail, versions, entry, installedVersion)) +
     paneHtml('readme', active === 'readme', readmePaneHtml(d, detail)) +
-    paneHtml('versions', active === 'versions', versionsPaneHtml(d, detail, versions, entry, installedVersion)) +
-    paneHtml('package', active === 'package', packagePaneHtml(d)) +
-    paneHtml('install', active === 'install', installPaneHtml(d, versions));
+    paneHtml('package', active === 'package', packagePaneHtml(d));
 }
 function drawerHtml(d) {
   var detail = d.detail;
@@ -494,9 +537,13 @@ function drawerHtml(d) {
         '<button type="button" class="btn btn-secondary" data-action="close-drawer">' + esc(t('common.close')) + '</button></div>'
     }) + '</div>';
   } else {
-    body = '<div class="drawer-body">' + drawerContentHtml(d, detail) + '</div>';
+    body = '<div class="drawer-content">' +
+      '<section class="drawer-overview" aria-label="' + esc(t('detail.tabOverview')) + '">' + overviewHtml(d, detail) + '</section>' +
+      drawerNavHtml(d) +
+      '<div class="drawer-body">' + drawerContentHtml(d, detail) + '</div>' +
+    '</div>';
   }
-  return head + (detail ? drawerNavHtml(d) : '') + body;
+  return head + body;
 }
 function renderDrawer() {
   var layer = $('drawer-layer');
@@ -609,9 +656,17 @@ function changeVersion(version) {
   d.installResult = null;
   d.installError = null;
   d.confirm = '';
+  clearPendingInstallPreview();
   ui.focusDrawer = 'version-select';
   renderDrawer();
   saveViewNow();
+}
+function setDirectConfirm(value) {
+  var d = state.drawer;
+  if (!d) return;
+  d.confirm = typeof value === 'string' ? value : '';
+  if (ui.pendingInstallPreview) clearPendingInstallPreview();
+  updateDirectControls();
 }
 async function runInspect() {
   var d = state.drawer;
@@ -623,7 +678,7 @@ async function runInspect() {
   ui.focusDrawer = 'inspect-btn';
   renderDrawer();
   try {
-    var payload = await apiFetch('/api/package/inspect', { method: 'POST', body: { sourceId: d.sourceId, name: d.name, version: d.version } });
+    var payload = await queuedFetch('/api/package/inspect', { method: 'POST', body: { sourceId: d.sourceId, name: d.name, version: d.version }, queue: 'preview' });
     if (state.drawer !== d) return;
     var value = unwrap(payload);
     var inspect = value && typeof value === 'object' ? (value.result && typeof value.result === 'object' ? value.result : value) : {};
@@ -655,7 +710,7 @@ function markInboxDownloaded(d, result) {
 async function runInstall(mode) {
   var d = state.drawer;
   if (!d || d.busy || !d.version || !d.detail) return;
-  if (mode === 'direct' && d.confirm !== d.name) return;
+  if (mode === 'direct') return requestInstallPreview(d);
   d.busy = mode;
   d.tab = 'install';
   closeVersionPicker();
@@ -664,15 +719,9 @@ async function runInstall(mode) {
   ui.focusDrawer = mode === 'inbox' ? 'install-inbox' : 'install-direct';
   renderDrawer();
   var body = { sourceId: d.sourceId, name: d.name, version: d.version, mode: mode };
-  if (mode === 'direct') body.confirm = d.confirm;
   try {
     var payload = await apiFetch('/api/install', { method: 'POST', body: body });
     d.busy = null;
-    if (mode === 'direct') {
-      d.confirm = '';
-      loadInstalled();
-      loadCatalog();
-    }
     if (state.drawer === d) {
       d.installResult = normalizeInstallResult(payload, mode);
       d.installError = null;
@@ -681,12 +730,12 @@ async function runInstall(mode) {
       renderDrawer();
       saveViewNow();
     }
-    setStatus(mode === 'inbox' ? 'status.installInboxDone' : 'status.installDirectDone', { name: d.name, version: d.version }, 'success');
+    setStatus('status.installInboxDone', { name: d.name, version: d.version }, 'success');
   } catch (err) {
     if (state.drawer === d) {
       d.busy = null;
       d.installError = err;
-      ui.focusDrawer = mode === 'inbox' ? 'install-inbox' : 'install-direct';
+      ui.focusDrawer = 'install-inbox';
       renderDrawer();
       if (err && err.network) reportFailure('detail', err);
     }
@@ -694,4 +743,93 @@ async function runInstall(mode) {
   }
 }
 
-export { openDrawer, closeDrawer, renderDrawer, changeVersion, updateDirectControls, runInspect, runInstall, setDrawerTab, selectVersion, openDetailUrl, openInbox, loadReadme, retryReadme };
+async function requestInstallPreview(d) {
+  if (!d || d.busy || !d.version || !d.detail) return false;
+  if (d.confirm !== d.name) return false;
+  d.busy = 'direct';
+  d.tab = 'install';
+  closeVersionPicker();
+  d.installError = null;
+  d.installResult = null;
+  ui.focusDrawer = 'install-direct';
+  renderDrawer();
+  if (installPreviewController) { try { installPreviewController.abort(); } catch (e) {} }
+  var controller = typeof AbortController === 'function' ? new AbortController() : null;
+  installPreviewController = controller;
+  try {
+    var payload = await queuedFetch('/api/install/preview', {
+      method: 'POST',
+      body: { sourceId: d.sourceId, name: d.name, version: d.version },
+      queue: 'preview',
+      signal: controller ? controller.signal : null
+    });
+    if (installPreviewController !== controller) return false;
+    var preview = validatePreviewResponse(payload);
+    d.busy = null;
+    if (state.drawer === d) { ui.focusDrawer = 'install-direct'; renderDrawer(); }
+    ui.pendingInstallPreview = preview;
+    ui.focusConfirm = 'confirm-cancel';
+    renderConfirmDialog();
+    return true;
+  } catch (err) {
+    if (installPreviewController !== controller) return false;
+    if (err && err.aborted) return false;
+    d.busy = null;
+    if (state.drawer === d) {
+      d.installError = err;
+      ui.focusDrawer = 'install-direct';
+      renderDrawer();
+    }
+    if (err && err.network) reportFailure('detail', err);
+    setStatus('status.installFailed', { error: errVar(err) }, 'error');
+    return false;
+  } finally {
+    if (installPreviewController === controller) installPreviewController = null;
+  }
+}
+async function applyInstallPreview() {
+  var preview = ui.pendingInstallPreview;
+  var d = state.drawer;
+  if (!preview || ui.installPreviewBusy) return false;
+  ui.installPreviewBusy = true;
+  renderConfirmDialog();
+  try {
+    var payload = await queuedFetch('/api/install', {
+      method: 'POST',
+      body: { previewToken: preview.previewToken, confirm: preview.name, mode: 'direct' },
+      queue: 'preview'
+    });
+    var result = validateApplyResponse(payload);
+    ui.pendingInstallPreview = null;
+    ui.installPreviewBusy = false;
+    renderConfirmDialog();
+    var action = result.action === 'updated' ? 'updated' : (result.action === 'reinstalled' ? 'reinstalled' : 'installed');
+    var doneKey = 'installPreview.done.' + action;
+    setStatus(doneKey, { name: result.name || preview.name, version: result.version || preview.version }, 'success');
+    if (d && state.drawer === d) {
+      d.busy = null;
+      d.confirm = '';
+      d.installResult = normalizeInstallResult(payload, 'direct');
+      d.installError = null;
+      ui.focusDrawer = 'install-result';
+      renderDrawer();
+    }
+    await Promise.all([loadInstalled(), loadCatalog()]);
+    if (typeof hooks.refreshBackups === 'function') hooks.refreshBackups();
+    return true;
+  } catch (err) {
+    ui.pendingInstallPreview = null;
+    ui.installPreviewBusy = false;
+    renderConfirmDialog();
+    if (d && state.drawer === d) {
+      d.busy = null;
+      d.installError = err;
+      ui.focusDrawer = 'install-direct';
+      renderDrawer();
+    }
+    setStatus('installPreview.failed', { error: errVar(err) }, 'error');
+    return false;
+  }
+}
+
+export { openDrawer, closeDrawer, renderDrawer, changeVersion, updateDirectControls, setDirectConfirm, runInspect, runInstall, requestInstallPreview, applyInstallPreview, clearPendingInstallPreview, setDrawerTab, selectVersion, openDetailUrl, openInbox, loadReadme, retryReadme };

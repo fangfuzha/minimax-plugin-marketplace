@@ -104,6 +104,67 @@ export function parseGithubRepoUrl(value) {
   };
 }
 
+const GITHUB_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Parse a standard GitHub Release asset link:
+ * https://github.com/<owner>/<repo>/releases/download/<tag...>/<asset>
+ * Returns { owner, repo, tag, assetName, url } or null when the link is not a
+ * plain, credential-free https GitHub release asset URL.
+ */
+export function parseGithubReleaseAssetUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  let url;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  if (url.search || url.hash) return null;
+  const host = url.hostname.toLowerCase();
+  if (!isGithubHost(host)) return null;
+  const rawPath = url.pathname;
+  const rawParts = rawPath.replace(/^\/+/, '').split('/');
+  if (rawParts.length < 6 || rawParts.some((part) => part === '')) return null;
+  if (
+    rawParts.some((part) => {
+      const lower = part.toLowerCase();
+      return part === '.' || part === '..' || lower === '%2e' || lower === '%2e%2e';
+    })
+  ) {
+    return null;
+  }
+  let parts;
+  try {
+    parts = rawParts.map((part) => decodeURIComponent(part));
+  } catch {
+    return null;
+  }
+  if (parts[2] !== 'releases' || parts[3] !== 'download') return null;
+  const owner = parts[0];
+  const repo = parts[1];
+  if (!isValidGithubPart(owner) || !isValidGithubPart(repo)) return null;
+  const assetName = parts[parts.length - 1];
+  const tagParts = parts.slice(4, parts.length - 1);
+  if (tagParts.some((part) => part === '' || part === '.' || part === '..')) return null;
+  const tag = tagParts.join('/').trim();
+  if (!tag || tag === '.' || tag === '..' || tag.startsWith('-') || GITHUB_CONTROL_RE.test(tag)) return null;
+  if (!assetName || assetName === '.' || assetName === '..') return null;
+  if (assetName.includes('/') || assetName.includes('\\') || GITHUB_CONTROL_RE.test(assetName)) return null;
+  const canonical =
+    'https://github.com/' +
+    owner +
+    '/' +
+    repo +
+    '/releases/download/' +
+    tagParts.map((part) => encodeURIComponent(part)).join('/') +
+    '/' +
+    encodeURIComponent(assetName);
+  return { owner, repo, tag, assetName, url: canonical };
+}
+
 /**
  * Classify a resolved download URL: GitHub repo-shaped URLs become repository
  * archives, everything else stays a direct ZIP link.
@@ -133,7 +194,14 @@ function repoLayoutFor(pkg) {
   const repo = pkg.repo && typeof pkg.repo === 'object' ? pkg.repo : null;
   const archiveUrl = repo?.archiveUrl ?? pkg.archiveUrl ?? null;
   if (typeof archiveUrl !== 'string' || !archiveUrl) return null;
-  return { type: 'github-repo', archiveUrl, subdir: typeof repo?.subdir === 'string' && repo.subdir ? repo.subdir : null };
+  return {
+    type: 'github-repo',
+    archiveUrl,
+    subdir: typeof repo?.subdir === 'string' && repo.subdir ? repo.subdir : null,
+    owner: typeof repo?.owner === 'string' ? repo.owner : null,
+    repo: typeof repo?.repo === 'string' ? repo.repo : null,
+    ref: typeof repo?.ref === 'string' ? repo.ref : null,
+  };
 }
 
 export { repoLayoutFor };

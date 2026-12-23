@@ -105,6 +105,92 @@ function isBlockStart(line) {
     matchListItem(line) !== null;
 }
 
+var TABLE_DELIM_CELL = /^:?-+:?$/;
+
+// Splits a GFM table row on unescaped pipes that are not inside a code span.
+// An escaped pipe (\|) is always a literal pipe, even inside a code span.
+function splitTableRow(line) {
+  var text = String(line === null || line === undefined ? '' : line).trim();
+  var cells = [];
+  var current = '';
+  var codeTicks = 0;
+  var separated = false;
+  var leadingPipe = false;
+  var trailingPipe = false;
+  var i = 0;
+  while (i < text.length) {
+    var ch = text.charAt(i);
+    if (ch === '\\' && text.charAt(i + 1) === '|') {
+      current += '|';
+      i += 2;
+      continue;
+    }
+    if (ch === '\x60') {
+      var run = 1;
+      while (text.charAt(i + run) === '\x60') run += 1;
+      current += text.slice(i, i + run);
+      if (!codeTicks) codeTicks = run;
+      else if (codeTicks === run) codeTicks = 0;
+      i += run;
+      continue;
+    }
+    if (ch === '|' && !codeTicks) {
+      cells.push(current);
+      current = '';
+      separated = true;
+      if (i === 0) leadingPipe = true;
+      if (i === text.length - 1) trailingPipe = true;
+      i += 1;
+      continue;
+    }
+    current += ch;
+    i += 1;
+  }
+  cells.push(current);
+  if (leadingPipe) cells.shift();
+  if (trailingPipe && cells.length) cells.pop();
+  return { cells: cells, separated: separated };
+}
+
+// Maps a delimiter row to per-column alignment, or null when it is not a valid delimiter row.
+function tableAlignments(cells) {
+  var alignments = [];
+  for (var i = 0; i < cells.length; i++) {
+    var cell = cells[i].trim();
+    if (!TABLE_DELIM_CELL.test(cell)) return null;
+    var left = cell.charAt(0) === ':';
+    var right = cell.charAt(cell.length - 1) === ':';
+    alignments.push(left && right ? 'center' : right ? 'right' : 'left');
+  }
+  return alignments;
+}
+
+// Returns { header, alignments } only when the line at start is a table header followed by a valid delimiter row.
+function matchTable(lines, start) {
+  if (start + 1 >= lines.length) return null;
+  var header = splitTableRow(lines[start]);
+  if (!header.separated) return null;
+  var alignments = tableAlignments(splitTableRow(lines[start + 1]).cells);
+  if (!alignments || !alignments.length || alignments.length !== header.cells.length) return null;
+  return { header: header.cells, alignments: alignments };
+}
+
+function renderTable(header, alignments, rows, baseUrl) {
+  function cellHtml(tag, text, align) {
+    return '<' + tag + ' class="md-' + tag + ' md-align-' + align + '">' +
+      renderInline(typeof text === 'string' ? text.trim() : '', baseUrl) + '</' + tag + '>';
+  }
+  var head = '<thead><tr>' + header.map(function (text, index) {
+    return cellHtml('th', text, alignments[index]);
+  }).join('') + '</tr></thead>';
+  var body = '<tbody>' + rows.map(function (row) {
+    return '<tr>' + alignments.map(function (align, index) {
+      return cellHtml('td', row[index], align);
+    }).join('') + '</tr>';
+  }).join('') + '</tbody>';
+  return '<div class="md-table-wrap"><table class="md-table">' + head + body + '</table></div>';
+}
+
 function parseListItems(lines, start, baseUrl, depth) {
   var first = matchListItem(lines[start]);
   var baseIndent = first.indent;
@@ -219,8 +305,25 @@ function renderBlocks(lines, baseUrl, depth) {
       continue;
     }
 
+    var table = matchTable(lines, i);
+    if (table) {
+      var tableRows = [];
+      var rowIndex = i + 2;
+      while (rowIndex < lines.length && lines[rowIndex].trim() && !isBlockStart(lines[rowIndex])) {
+        var tableRow = splitTableRow(lines[rowIndex]);
+        if (!tableRow.separated) break;
+        tableRows.push(tableRow.cells);
+        rowIndex += 1;
+      }
+      html += renderTable(table.header, table.alignments, tableRows, baseUrl);
+      i = rowIndex;
+      continue;
+    }
+
     var paragraph = [];
     while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) {
+      // A table can start right after paragraph text; leave it for the block loop above.
+      if (matchTable(lines, i)) break;
       var hardBreak = / {2,}$/.test(lines[i]);
       paragraph.push(renderInline(lines[i].trim(), baseUrl) + (hardBreak ? '<br>' : ''));
       i += 1;

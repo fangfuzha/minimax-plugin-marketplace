@@ -123,6 +123,72 @@ test('client markdown: escapes raw HTML and rejects unsafe URLs', async () => {
   });
 });
 
+test('client markdown: GFM tables render safely with alignment and column normalization', async () => {
+  await withMarkdown(({ renderMarkdown }) => {
+    const tick = String.fromCharCode(96);
+    const base = 'https://example.test/base/README.md';
+    const source = [
+      '# Table demo',
+      '',
+      'Intro paragraph | not a table',
+      '',
+      '| Name | Value | Note |',
+      '| :--- | :---: | ---: |',
+      '| **bold** | ' + tick + 'a|b' + tick + ' | [rel](./x.md) |',
+      '| escaped \\| pipe | two |',
+      '| ' + tick + 'a\\|b' + tick + ' | two | three |',
+      '| short |',
+      '| a | b | c | extra |',
+      '',
+      'After table paragraph.',
+      '',
+      '## Direct',
+      '| A | B |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+      'after paragraph',
+      '',
+      'no | table here',
+      '---',
+      '',
+      '| H |',
+      '| --- |',
+      '',
+      '| Safe |',
+      '| --- |',
+      '| <script>alert(1)</script> |',
+      '| [x](javascript:alert(1)) |',
+      '| ![x](data:text/html;base64,abc) |',
+    ].join('\r\n');
+    const html = renderMarkdown(source, base);
+    assert.equal(typeof html, 'string');
+    assert.equal(html.includes('undefined'), false);
+    assert.ok(html.includes('<div class="md-table-wrap"><table class="md-table"><thead><tr><th class="md-th md-align-left">Name</th><th class="md-th md-align-center">Value</th><th class="md-th md-align-right">Note</th></tr></thead>'), 'header row rendered with alignment classes');
+    assert.ok(html.includes('<td class="md-td md-align-left"><strong>bold</strong></td><td class="md-td md-align-center"><code class="md-code">a|b</code></td><td class="md-td md-align-right"><button type="button" class="text-link md-link" data-action="open-detail-url" data-url="https://example.test/base/x.md"'), 'inline formatting, code-span pipe and relative link in cells');
+    assert.ok(html.includes('<td class="md-td md-align-left">escaped | pipe</td>'), 'escaped pipe stays literal');
+    assert.ok(html.includes('<td class="md-td md-align-left"><code class="md-code">a|b</code></td><td class="md-td md-align-center">two</td><td class="md-td md-align-right">three</td>'), 'escaped pipe inside a code span stays one cell and renders as a literal pipe');
+    assert.equal(html.includes('a\\|b'), false, 'escaped pipe inside a code span loses its backslash');
+    assert.ok(html.includes('<td class="md-td md-align-right"></td>'), 'short rows are padded with empty cells');
+    assert.equal(html.includes('>extra<'), false, 'extra cells are dropped');
+    assert.ok(html.includes('<p class="md-p">After table paragraph.</p>'), 'paragraph after the table is not swallowed');
+    assert.ok(html.includes('<h2 class="md-heading">Direct</h2><div class="md-table-wrap">'), 'table directly after a heading');
+    assert.ok(html.includes('<p class="md-p">after paragraph</p>'), 'paragraph directly after a table');
+    assert.ok(html.includes('<p class="md-p">no | table here</p>') && html.includes('<hr class="md-hr">'), 'a pipe line without a valid delimiter row stays a paragraph');
+    assert.ok(html.includes('<th class="md-th md-align-left">H</th></tr></thead><tbody></tbody></table></div>'), 'empty tbody is still valid');
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;') && !html.includes('<script'), 'raw HTML in cells is escaped');
+    assert.equal(html.includes('data-url="javascript:'), false, 'javascript link in a cell is rejected');
+    assert.equal(html.includes('<img'), false, 'data: image in a cell is rejected');
+    const urls = [];
+    const re = /data-url="([^"]*)"/g;
+    let match;
+    while ((match = re.exec(html))) urls.push(match[1]);
+    assert.ok(urls.length >= 1 && urls.every((u) => u.indexOf('https://example.test/') === 0), 'every table link is a safe https URL: ' + JSON.stringify(urls));
+    assert.equal(renderMarkdown('h1 | h2\n| --- |', base).includes('md-table'), false, 'delimiter/header column mismatch is not a table');
+    assert.equal(renderMarkdown('a \\| b\n--- | ---', base).includes('md-table'), false, 'escaped pipe header is not a table');
+    assert.doesNotThrow(() => renderMarkdown('| a | b |\n| --- | --- |\n| ' + tick + 'x | y |', base), 'unclosed code span does not crash');
+  });
+});
+
 test('client markdown: deeply nested blockquotes degrade safely', async () => {
   await withMarkdown(({ renderMarkdown }) => {
     const source = '> '.repeat(20000) + 'deep';

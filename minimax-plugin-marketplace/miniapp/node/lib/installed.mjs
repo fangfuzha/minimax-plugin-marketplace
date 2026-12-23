@@ -3,6 +3,8 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { ICON_EXTENSIONS, MANIFEST_PATH } from './manifest.mjs';
 import { readMarker } from './markers.mjs';
+import { computeMinHostVersion, inspectPermissions } from './miniapp-permissions.mjs';
+import { isMarketAttested } from './ownership.mjs';
 import { checkPackagePath, isPlainObject, stripBom } from './paths.mjs';
 import { compareSemver, sortVersionsDesc } from './semver.mjs';
 
@@ -26,6 +28,17 @@ function iconPathKey(value) {
 function isInsideDirectory(parent, child) {
   const rel = relative(parent, child);
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+async function readMiniAppManifest(dir) {
+  try {
+    const text = await readFile(join(dir, 'miniapp', 'miniapp.json'), 'utf8');
+    const parsed = JSON.parse(stripBom(text));
+    return isPlainObject(parsed) ? parsed : {};
+  } catch {
+    // 缺失/损坏时按空声明处理，扫描不因单个插件失败。
+    return {};
+  }
 }
 
 async function readPluginManifest(dir) {
@@ -101,7 +114,7 @@ async function loadDisabledSet(pluginsDir) {
   }
 }
 
-export async function scanInstalledPlugins(pluginsDir, { store = null } = {}) {
+export async function scanInstalledPlugins(pluginsDir, { store = null, dataDir = null } = {}) {
   let dirents;
   try {
     dirents = await readdir(pluginsDir, { withFileTypes: true });
@@ -130,10 +143,12 @@ export async function scanInstalledPlugins(pluginsDir, { store = null } = {}) {
       disabled = candidates.some((candidate) => disabledSet.has(normalizePathKey(candidate)));
     }
     const marker = await readMarker(dir, name);
-    const managed = marker !== null;
+    // 有 dataDir 时，签名见证本身也足以证明 managed（旧标识仍兼容）。
+    const attested = dataDir ? isMarketAttested(dataDir, dir, dir, name) : false;
+    const managed = marker !== null || attested;
     let latestVersion = null;
     let updateAvailable = null;
-    if (managed && store) {
+    if (managed && store && marker) {
       const sourceId = marker.source?.sourceId ?? '';
       const sourceUrl = marker.source?.sourceUrl ?? '';
       const entryName = marker.source?.entryName ?? '';
@@ -165,6 +180,9 @@ export async function scanInstalledPlugins(pluginsDir, { store = null } = {}) {
         }
       }
     }
+    const miniappManifest = await readMiniAppManifest(dir);
+    const permissionsAudit = inspectPermissions(miniappManifest);
+    const minHostVersion = computeMinHostVersion(miniappManifest, manifest);
     const icon = await resolveIconFile(dir, manifest.icon);
     const darkCandidate = await resolveIconFile(dir, manifest.darkIcon);
     const darkIcon = darkCandidate && (!icon || darkCandidate.key !== icon.key) ? darkCandidate : null;
@@ -175,6 +193,9 @@ export async function scanInstalledPlugins(pluginsDir, { store = null } = {}) {
       path: resolve(dir),
       disabled,
       managed,
+      attested,
+      permissionsAudit,
+      minHostVersion,
       marker: managed ? marker : null,
       latestVersion,
       updateAvailable,

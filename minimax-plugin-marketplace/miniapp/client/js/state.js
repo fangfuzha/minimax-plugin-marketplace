@@ -12,6 +12,7 @@ export const SCHEME_PREFIX = 'https' + '://';
 export const TABS = {
   market: {},
   installed: { refresh: 'refresh.installed' },
+  backups: { refresh: 'refresh.backups' },
   sources: { refresh: 'refresh.sources' },
   logs: {},
   settings: {}
@@ -45,17 +46,21 @@ export const AUTO_SYNC_INTERVALS = [0, 15, 30, 60, 360, 1440];
 export const STORAGE_TARGET_KEYS = ['data', 'downloads', 'cache', 'logs', 'inbox', 'tmp', 'trash', 'plugins'];
 export const CLEARABLE_STORAGE_TARGETS = ['cache', 'downloads', 'trash', 'tmp', 'inbox', 'logs'];
 
-export const state = { tab: 'market', q: '', category: '', source: '', drawer: null };
+export const state = { tab: 'market', q: '', category: '', source: '', permission: 'all', drawer: null };
 export const data = {
   sources: [], sourceConflicts: [], sourcesLoaded: false, sourcesError: null,
   catalog: [], catalogAll: null, catalogLoaded: false, catalogError: null, catalogOffline: false, catalogFetching: false,
-  installed: [], installedLoaded: false, installedError: null,
+  installed: [], installedLoaded: false, installedError: null, pendingActions: [],
+  backups: [], backupsLoaded: false, backupsError: null,
+  catalogMeta: null,
   failures: {}, cache: { savedAt: 0, sources: null, catalogAll: null, installed: null, details: {} },
   cacheSavedAt: 0, detailCache: {}
 };
 export const ui = {
   openPicker: null, pendingDeleteId: null, sourceBusy: {}, addError: null, addBusy: false, revealBusy: null,
-  pendingUninstallName: null, uninstallBusy: null, updateBusy: null,
+  pendingUninstallName: null, uninstallDeleteData: false, uninstallBusy: null, updateBusy: null,
+  pendingInstallPreview: null, pendingUpdatePreview: null, installPreviewBusy: false, updatePreviewBusy: false,
+  backupsBusy: false, pendingBackup: null, pendingBackupAction: null, focusBackups: null, pendingDismissBusy: false,
   refreshing: false, refreshWidths: {}, lastFocus: null, searchTimer: null, viewTimer: null,
   focusDrawer: null, focusSources: null, sourcesSection: 'subscriptions', sourceDetail: null, focusInstalled: null, focusConfirm: null, status: null,
   focusSettings: null, settingsSection: 'appearance',
@@ -71,7 +76,7 @@ export const ui = {
   selfUpdateLinkBusy: false, selfUpdateLinkReport: null,
   logsEntries: [], logsTotal: 0, logsStoreTotal: 0, logsCategories: [], logsLoaded: false, logsNextOffset: 0,
   logsLoading: false, logsLoadingMore: false, logsClearing: false, logsLevel: '', logsError: null, logsReport: null,
-  logsCategory: '', logsQuery: '', logsComposing: false, logsSearchTimer: null,
+  logsCategory: '', logsQuery: '', logsComposing: false, logsSearchTimer: null, logsCopyTimers: {},
   pendingLogsClear: false, colorPickerOpen: false
 };
 export const env = { langMode: 'auto', accentMode: 'system', accentCustom: '#007aff', appearanceMode: 'auto', backgroundCustom: '', foregroundMode: 'auto', foregroundCustom: '', hostTheme: null, hostLanguage: null, currentLang: 'zh' };
@@ -160,6 +165,7 @@ function loadCache() {
       sources: Array.isArray(parsed.sources) ? parsed.sources : null,
       catalogAll: Array.isArray(parsed.catalogAll) ? parsed.catalogAll : null,
       installed: Array.isArray(parsed.installed) ? parsed.installed : null,
+      backups: Array.isArray(parsed.backups) ? parsed.backups : null,
       details: parsed.details && typeof parsed.details === 'object' && !Array.isArray(parsed.details) ? parsed.details : {}
     };
   } catch (e) {
@@ -200,6 +206,7 @@ function loadView() {
       q: typeof v.q === 'string' ? v.q : '',
       category: typeof v.category === 'string' ? v.category : '',
       source: typeof v.source === 'string' ? v.source : '',
+      permission: ['all', 'has', 'zero', 'unknown'].indexOf(v.permission) !== -1 ? v.permission : 'all',
       drawer: drawer
     };
   } catch (e) {
@@ -213,6 +220,7 @@ function saveViewNow() {
       q: state.q,
       category: state.category,
       source: state.source,
+      permission: state.permission,
       drawer: state.drawer ? { sourceId: state.drawer.sourceId, name: state.drawer.name, version: state.drawer.version || null } : null,
       savedAt: Date.now()
     };
@@ -245,6 +253,9 @@ function clearRefreshWidth(key) {
 // Which confirmation dialog is pending, if any. Lives here so dom.js can compute
 // background inertness without importing dialogs.js (which imports dom.js).
 function confirmKind() {
+  if (ui.pendingInstallPreview) return 'install-preview';
+  if (ui.pendingUpdatePreview) return 'update-preview';
+  if (ui.pendingBackup) return ui.pendingBackupAction === 'delete' ? 'backup-delete' : 'backup-restore';
   if (ui.pendingUninstallName) return 'uninstall';
   if (ui.pendingDeleteId) return 'source-delete';
   if (ui.pendingClearTarget) return 'storage-clear';

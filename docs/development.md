@@ -1,6 +1,6 @@
 # 开发与发布
 
-仓库结构、开发测试、打包发布与本地存储说明。模块树与验收清单见 [engineering.md](engineering.md)。
+仓库结构、开发测试、打包发布与本地存储说明。模块树见 [engineering.md](engineering.md)，验收要点见 [acceptance.md](acceptance.md)。
 
 ## 插件身份
 
@@ -41,13 +41,13 @@
 
 ## 开发与测试
 
-- 运行时要求 Node 18+；完整测试套件需 Node ≥22.5（`installed-scan` 使用 `node:sqlite`，`client-toast` 使用 `mock.timers`）。后端只用 Node 内置模块，前端为原生 ES Modules，无第三方依赖、无打包器。
+- CI 使用 Node 22（见 `.github/workflows/`）；完整测试套件需 Node ≥22.5（`installed-scan` 使用 `node:sqlite`，`client-toast` 使用 `mock.timers`）。后端只用 Node 内置模块，前端为原生 ES Modules，无第三方依赖、无打包器。
 - 在仓库根运行 `node tests/server.test.mjs`；在插件包目录 `minimax-plugin-marketplace/` 运行 `npm test`（等价 `node ../tests/server.test.mjs`）。
 
 ```bash
 node tests/server.test.mjs          # 93 项测试（33 个套件文件），必须全过
 node scripts/check-version.mjs      # 校验清单/package/health 版本一致（bump 或发布前运行）
-for f in $(find minimax-plugin-marketplace/miniapp/node tests -name '*.mjs'); do node --check "$f"; done
+for f in $(find minimax-plugin-marketplace/miniapp/node tests scripts -name '*.mjs'); do node --check "$f"; done
 for f in $(find minimax-plugin-marketplace/miniapp/client/js -name '*.js'); do node --input-type=module --check < "$f"; done
 ```
 
@@ -66,7 +66,7 @@ node scripts/sync-local.mjs --version 0.9.0   # 覆盖安装目录版本（自�
 node scripts/sync-local.mjs --dest <dir>      # 指定安装目录（或 --plugins-dir / MARKETPLACE_PLUGINS_DIR）
 ```
 
-发布 ZIP 为扁平根目录：插件包内容 + 仓库根 `minimax-plugin-repo-list.txt`（不含 README）。`ci.yml` 在 push main / PR / 手动触发时跑测试、语法检查与打包冒烟；`release.yml` 在推送 tag `v<version>` 时校验 tag、跑测试、打包并用 `gh release create` 上传 `minimax-plugin-marketplace-<version>.zip` 与 `.zip.sha256`（插件自我更新即读取该 Release 资产，不提供源索引 `minimax-plugin-bazaar.json`）。
+发布 ZIP 为扁平根目录：插件包内容 + 仓库根 `minimax-plugin-repo-list.txt`（不含 README）。`ci.yml` 在 push main / PR / 手动触发时运行 `check-version`、测试、语法检查与打包冒烟；`release.yml` 在推送 tag `v<version>` 时校验 tag、跑测试、打包并用 `gh release create` 上传 `minimax-plugin-marketplace-<version>.zip` 与 `.zip.sha256`（插件自我更新即读取该 Release 资产，不提供源索引 `minimax-plugin-bazaar.json`）。
 
 ## 安装标识与本地存储
 

@@ -1,6 +1,6 @@
 # 文档索引
 
-插件市场的完整文档，按主题拆分；单份文档不超过 160 行。顶层 [README](../README.md) 只做简要介绍。
+插件市场的完整文档，按主题拆分；单份文档不超过 160 行（尽量 ≤12KB）。顶层 [README](../README.md) 只做简要介绍。
 
 ## 使用
 
@@ -18,7 +18,8 @@
 
 ## 开发
 
-- [engineering.md](engineering.md)：前后端模块树、包清单结构、测试套件与静态断言、命令与验收清单。
+- [engineering.md](engineering.md)：前后端模块树、包清单结构、测试套件与静态断言、命令。
+- [acceptance.md](acceptance.md)：当前验收要点清单——命令、布局与发布、后端/API/安全、源/订阅/冲突、前端/UI/i18n 与测试覆盖概述。
 - [development.md](development.md)：插件身份、仓库结构、开发与测试、打包与发布、安装标识与本地存储。
 
 ## 归档

@@ -13,7 +13,7 @@
 | 源索引文件名 | `minimax-plugin-bazaar.json`（新格式 `schema_version: "1"`） |
 | 仓库清单订阅源 | 任意 `.txt`（示例 `minimax-plugin-repo-list.txt`） |
 | 内置订阅源 | 仓库根 `minimax-plugin-repo-list.txt`（id `builtin-repo-list`）+ 官方仓库 `https://github.com/fangfuzha/minimax-plugin-marketplace` 同名清单远程合并（优先 `main` 分支顶层；远程不可用时仅本地） |
-| 作者 / 版本 | fangfuzha / 1.3.0 |
+| 作者 / 版本 | fangfuzha / 1.3.1 |
 
 ## 仓库结构
 
@@ -30,8 +30,8 @@
 ├── .github/workflows/               # ci.yml 与 release.yml
 ├── .gitignore                       # 放行策略：默认忽略全部，仅放行需要版本控制的内容
 └── minimax-plugin-marketplace/      # 插件运行包（发布产物；不含 README 与订阅清单）
-    ├── .minimax-plugin/plugin.json  # 插件清单（V1，版本 1.3.0，author fangfuzha，icon + darkIcon）
-    ├── package.json                 # 包元数据（版本 1.3.0，private，scripts.test）
+    ├── .minimax-plugin/plugin.json  # 插件清单（V1，版本 1.3.1，author fangfuzha，icon + darkIcon）
+    ├── package.json                 # 包元数据（版本 1.3.1，private，scripts.test）
     ├── icon.png / icon-dark.png     # 256×256 亮/暗 RGBA 图标
     └── miniapp/
         ├── miniapp.json             # Mini App 清单（surface /marketplace）
@@ -55,7 +55,7 @@ for f in $(find minimax-plugin-marketplace/miniapp/client/js -name '*.js'); do n
 
 ```bash
 node scripts/release.mjs pack                    # 生成 dist/minimax-plugin-marketplace-<version>.zip 与 .zip.sha256
-node scripts/release.mjs pack --check-tag v1.3.0  # 校验 tag 与清单版本一致
+node scripts/release.mjs pack --check-tag v1.3.1  # 校验 tag 与清单版本一致
 ```
 
 本地开发同步到本地 MiniMax Code 安装目录 `~/.minimax/plugins/minimax-plugin-marketplace`（镜像插件包与根订阅清单，仅写差异并删除多余文件；`--version` 覆盖安装版本，`--dry-run` 仅预览）：

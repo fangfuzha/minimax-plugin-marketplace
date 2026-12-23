@@ -150,7 +150,7 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
           ok: true,
           name: 'minimax-plugin-marketplace',
           displayName: '插件市场',
-          version: '1.3.0',
+          version: '1.3.1',
           description: '第三方插件市场：添加多个市场源，浏览、校验并安装插件包。',
           repoUrl,
         });
@@ -189,7 +189,7 @@ test('client settings actions: load, save, token masking, sync, self-update, sto
     await actions.loadSettingsBundle();
     assert.equal(ui.settingsData.githubTokenConfigured, false);
     assert.equal(ui.settingsStorage.dirs.length, 8);
-    assert.equal(ui.settingsAbout.version, '1.3.0');
+    assert.equal(ui.settingsAbout.version, '1.3.1');
     assert.ok(renders > 0, 'settings rerendered during load');
     assert.ok(network.networkSectionHtml().includes('data-settings-section="network"') && network.networkSectionHtml().includes('GitHub Token'));
     const syncPickerHtml = sync.syncSectionHtml();

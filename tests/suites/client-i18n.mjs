@@ -184,12 +184,16 @@ test('client UI ships modular bilingual assets, settings language control and no
   const domJs = get('js/dom.js');
   const drawerJs = get('js/views/drawer.js');
   const marketViewJs = get('js/views/market.js');
+  const installedViewJs = get('js/views/installed.js');
   const viewsCss = get('css/views.css');
   assert.ok(modelsJs.includes("darkIconUrl: typeof raw.darkIconUrl === 'string'"), 'catalog entries keep the dark icon URL');
   assert.ok(modelsJs.includes('var previewUrls = Array.isArray(rawPlugin.previewUrls)') && modelsJs.includes("readmeUrl: typeof rawPlugin.readmeUrl === 'string'") && modelsJs.includes("bugReportUrl: typeof rawPlugin.bugReportUrl === 'string'") && modelsJs.includes("maintainerUrl: typeof rawPlugin.maintainerUrl === 'string'") && modelsJs.includes("distributorUrl: typeof rawPlugin.distributorUrl === 'string'") && modelsJs.includes('homepage: firstText(srcInfo.homepage'), 'detail model passes preview, readme, maintainer, distributor and source homepage through');
   assert.ok(domJs.includes('function iconHtml(url, label, darkUrl)') && domJs.includes("icon-img-' + variant") && domJs.includes("iconImgHtml(light, 'light'") && domJs.includes("iconImgHtml(dark, 'dark'"), 'icon renderer supports light and dark variants');
   assert.ok(viewsCss.includes('.icon-box img.icon-img-dark { display: none; }') && viewsCss.includes(":root[data-theme='dark'] .icon-box img.icon-img-dark") && /@media \(prefers-color-scheme: dark\)[\s\S]*icon-img-dark/.test(viewsCss), 'dark icon visibility follows the theme and the system preference');
   assert.ok(marketViewJs.includes('iconHtml(entry.iconUrl, label, entry.darkIconUrl)'), 'market cards render the dark icon when available');
+  const installedModelSlice = modelsJs.slice(modelsJs.indexOf('function normalizeInstalled'), modelsJs.indexOf('function normalizeInbox'));
+  assert.ok(installedModelSlice.includes("iconUrl: typeof raw.iconUrl === 'string'") && installedModelSlice.includes("darkIconUrl: typeof raw.darkIconUrl === 'string'"), 'installed model passes icon URLs through');
+  assert.ok(installedViewJs.includes("iconHtml(item.iconUrl || '', label, item.darkIconUrl || '')"), 'installed rows render manifest icons with the dark variant');
   const pickerModuleJs = get('js/picker.js');
   assert.ok(pickerModuleJs.includes('role="listbox"') && pickerModuleJs.includes('aria-expanded') && pickerModuleJs.includes('aria-selected') && pickerModuleJs.includes('data-action="pick-option"') && pickerModuleJs.includes('data-action="toggle-picker"') && pickerModuleJs.includes('data-picker-root') && pickerModuleJs.includes('function handlePickerKey') && pickerModuleJs.includes('function closePicker') && pickerModuleJs.includes('function positionPickerMenu'), 'picker module renders an accessible custom listbox, handles keys and keeps its menu in the viewport');
   assert.ok(!html.includes('<select') && marketPanelSlice.includes('class="picker"') && marketPanelSlice.includes('picker-trigger') && marketPanelSlice.includes('picker-menu') && marketPanelSlice.includes('market-category-menu') && marketPanelSlice.includes('market-source-menu'), 'market filters use the custom picker markup');

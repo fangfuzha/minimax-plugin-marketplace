@@ -18,7 +18,7 @@ export const PLUGIN_CATEGORIES = Object.freeze([
   'Other',
 ]);
 const CATEGORY_SET = new Set(PLUGIN_CATEGORIES);
-const ICON_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+export const ICON_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 export const MANIFEST_PATH = '.minimax-plugin/plugin.json';
 
 function normalizeRef(ref) {

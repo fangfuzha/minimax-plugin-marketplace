@@ -86,7 +86,7 @@ function installedRowHtml(item) {
     notes = '<p class="installed-note">' + esc(t('installed.externalNote')) + '</p>';
     actions = '<div class="installed-actions">' + revealBtn + '</div>';
   }
-  return '<article class="installed-row">' + iconHtml('', label) +
+  return '<article class="installed-row">' + iconHtml(item.iconUrl || '', label, item.darkIconUrl || '') +
     '<div class="installed-main"><div class="installed-title"><h3>' + esc(label) + '</h3>' + managedPill + statusPill + '</div>' +
     '<p class="installed-meta">' + metaBits.join('') + '</p>' + notes + '</div>' + actions + '</article>';
 }

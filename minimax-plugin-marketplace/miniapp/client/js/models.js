@@ -158,7 +158,9 @@ function normalizeInstalled(raw) {
     managed: managed,
     marker: marker,
     latestVersion: latestVersion,
-    updateAvailable: updateAvailable
+    updateAvailable: updateAvailable,
+    iconUrl: typeof raw.iconUrl === 'string' ? raw.iconUrl : '',
+    darkIconUrl: typeof raw.darkIconUrl === 'string' ? raw.darkIconUrl : ''
   };
 }
 function normalizeInbox(raw) {

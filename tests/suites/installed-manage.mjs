@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { MARKER_FILENAME } from '../../minimax-plugin-marketplace/miniapp/node/lib/markers.mjs';
 import { api, fixtures, state } from '../fixtures/marketplace-server.mjs';
 import { githubRawRoutes, listFetchCounts } from '../fixtures/http.mjs';
 import { writeFixturePlugin } from '../fixtures/package-builders.mjs';
+import { PNG_BYTES } from '../helpers.mjs';
 
 test('install writes marketplace marker for inbox and direct with source info', async () => {
   const { httpBase, dataDir, pluginsDir } = state;
@@ -143,6 +144,62 @@ test('installed scan reports managed marker, latestVersion and updateAvailable',
   assert.equal(external.marker, null);
   assert.equal(external.latestVersion, null);
   assert.equal(external.updateAvailable, null);
+
+  // 已安装插件图标来自插件自身清单，并由 /api/installed/icon 提供
+  assert.ok(demo.iconUrl.startsWith('/api/installed/icon?name=demo-plugin&variant=light'), demo.iconUrl);
+  assert.equal(demo.darkIconUrl, null);
+  assert.equal(external.iconUrl, null);
+  assert.equal(external.darkIconUrl, null);
+  const iconResponse = await fetch(state.marketplaceBase + demo.iconUrl);
+  assert.equal(iconResponse.status, 200);
+  assert.equal(iconResponse.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await iconResponse.arrayBuffer()), PNG_BYTES);
+
+  for (const [query, status, code] of [
+    ['?name=no-such-plugin', 404, 'not-found'],
+    ['', 400, 'invalid-request'],
+    ['?name=' + encodeURIComponent('../evil'), 400, 'invalid-name'],
+    ['?name=demo-plugin&variant=bogus', 400, 'invalid-request'],
+  ]) {
+    const res = await api('GET', '/api/installed/icon' + query);
+    assert.equal(res.status, status, query);
+    assert.equal(res.body.error.code, code, query);
+  }
+
+  // 亮/暗图标：两个不同字节的合法文件，按 variant 返回对应内容
+  const bothDir = await writeFixturePlugin(pluginsDir, 'icon-both-plugin', '1.0.0');
+  const lightBytes = Buffer.concat([PNG_BYTES, Buffer.from([0x01])]);
+  const darkBytes = Buffer.concat([PNG_BYTES, Buffer.from([0x02])]);
+  await writeFile(join(bothDir, 'icon.png'), lightBytes);
+  await writeFile(join(bothDir, 'icon-dark.png'), darkBytes);
+  const bothManifest = { schemaVersion: 1, name: 'icon-both-plugin', displayName: 'Icon Both', version: '1.0.0', icon: './icon.png', darkIcon: 'icon-dark.png' };
+  const writeBothManifest = (extra) => writeFile(join(bothDir, '.minimax-plugin', 'plugin.json'), JSON.stringify({ ...bothManifest, ...extra }));
+  await writeBothManifest({});
+  const scanWithIcons = await api('GET', '/api/installed');
+  const both = scanWithIcons.body.items.find((item) => item.name === 'icon-both-plugin');
+  assert.ok(both.iconUrl.includes('variant=light'), both.iconUrl);
+  assert.ok(both.darkIconUrl.includes('variant=dark'), both.darkIconUrl);
+  const lightRes = await fetch(state.marketplaceBase + both.iconUrl);
+  assert.deepEqual(Buffer.from(await lightRes.arrayBuffer()), lightBytes);
+  const darkRes = await fetch(state.marketplaceBase + both.darkIconUrl);
+  assert.deepEqual(Buffer.from(await darkRes.arrayBuffer()), darkBytes);
+
+  // darkIcon 非法：扫描不报错、不输出 darkIconUrl，dark 请求回退亮色
+  await writeBothManifest({ darkIcon: '../outside.png' });
+  const scanBadDark = await api('GET', '/api/installed');
+  const badDark = scanBadDark.body.items.find((item) => item.name === 'icon-both-plugin');
+  assert.ok(badDark.iconUrl, 'light icon still exposed');
+  assert.equal(badDark.darkIconUrl, null);
+  const fallbackRes = await fetch(state.marketplaceBase + '/api/installed/icon?name=icon-both-plugin&variant=dark');
+  assert.equal(fallbackRes.status, 200);
+  assert.deepEqual(Buffer.from(await fallbackRes.arrayBuffer()), lightBytes);
+
+  // darkIcon 与 icon 同路径：不额外输出 darkIconUrl
+  await writeBothManifest({ darkIcon: 'icon.png' });
+  const scanSameDark = await api('GET', '/api/installed');
+  const sameDark = scanSameDark.body.items.find((item) => item.name === 'icon-both-plugin');
+  assert.ok(sameDark.iconUrl);
+  assert.equal(sameDark.darkIconUrl, null);
 
   const orphan = byName.get('orphan-plugin');
   assert.equal(orphan.managed, true);

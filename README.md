@@ -2,14 +2,14 @@
 
 面向 MiniMax Code（MCode）的第三方插件市场 Mini App：在同一个界面里添加插件源，搜索、浏览、检查并安装来自多个源的 MCode 插件。思路借鉴去中心化应用商店：多市场源、索引与安装包分离、客户端校验后安装、源作者对自己的内容负责。
 
-- pluginId / manifest name：`minimax-plugin-marketplace`；surface：`/marketplace`；作者 fangfuzha；版本 1.3.0。
+- pluginId / manifest name：`minimax-plugin-marketplace`；surface：`/marketplace`；作者 fangfuzha；版本 1.3.1。
 
 ## 核心能力
 
 - **多源接入**：GitHub 仓库根、`minimax-plugin-bazaar.json` 直链、仓库清单 `.txt` 订阅源；内置订阅源默认接入官方仓库清单。
 - **浏览与检查**：按源聚合，搜索与分类/来源筛选；详情抽屉含概览、README、版本、检查、安装分区。
 - **两种安装**：下载到预览目录（默认，先解压供人工检查）与直接安装（需输入插件名确认）。
-- **已安装管理**：区分「插件市场安装」（可更新/卸载）与「外部安装」（仅可查看），支持深链打开。
+- **已安装管理**：区分「插件市场安装」（可更新/卸载）与「外部安装」（仅可查看），列表显示插件清单图标（随主题切换，异常回退首字母），支持深链打开。
 - **界面与语言**：macOS HIG 风格，中英双语、明暗主题与自定义前景/背景/主题色。
 
 ## 快速使用

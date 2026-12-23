@@ -1,6 +1,6 @@
 import { MarketplaceError } from '../errors.mjs';
 import { readJsonBody, sendJson } from '../http.mjs';
-import { scanInstalledPlugins } from '../installed.mjs';
+import { readInstalledIcon, scanInstalledPlugins } from '../installed.mjs';
 import { logErrorCode, logEvent } from '../log-service.mjs';
 import { uninstallPackage, updatePackage } from '../packages-install.mjs';
 import { PLUGIN_NAME_RE } from '../paths.mjs';
@@ -10,6 +10,28 @@ export function registerInstalledRoutes(router) {
   router.get(exact('/api/installed'), async ({ response, options }) => {
     const items = await scanInstalledPlugins(options.pluginsDir, { store: options.store });
     sendJson(response, 200, { ok: true, pluginsDir: options.pluginsDir, items, installed: items });
+  });
+
+  router.get(exact('/api/installed/icon'), async ({ response, url, options }) => {
+    const name = url.searchParams.get('name');
+    if (!name) throw new MarketplaceError('invalid-request', '缺少 name', 400);
+    if (!PLUGIN_NAME_RE.test(name)) throw new MarketplaceError('invalid-name', '插件名非法', 400);
+    const rawVariant = url.searchParams.get('variant');
+    const variant = rawVariant === null || rawVariant === 'light'
+      ? 'light'
+      : rawVariant === 'dark'
+        ? 'dark'
+        : null;
+    if (!variant) throw new MarketplaceError('invalid-request', 'variant 仅支持 light/dark', 400);
+    const icon = await readInstalledIcon(options.pluginsDir, name, variant);
+    if (!icon) throw new MarketplaceError('not-found', '插件图标不存在', 404);
+    response.writeHead(200, {
+      'content-type': icon.contentType,
+      'content-length': icon.data.length,
+      'cache-control': 'private, max-age=3600',
+      'x-content-type-options': 'nosniff',
+    });
+    response.end(icon.data);
   });
 
   router.post(exact('/api/uninstall'), async ({ request, response, options }) => {

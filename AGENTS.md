@@ -24,9 +24,16 @@ for f in $(find minimax-plugin-marketplace/miniapp/node tests scripts -name '*.m
 for f in $(find minimax-plugin-marketplace/miniapp/client/js -name '*.js'); do node --input-type=module --check < "$f"; done
 node scripts/sync-local.mjs         # 同步插件包到本地安装目录（--dry-run 仅预览）
 node scripts/release.mjs pack       # 生成 dist/ ZIP 与 .zip.sha256（--check-tag vX.Y.Z 校验 tag）
+git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z  # 发布：推送 annotated tag 才触发 Release
 ```
 
 **改动加载到本地插件（既定流程）**：任何对 `minimax-plugin-marketplace/` 的代码/样式/清单改动完成后，自动运行 `node scripts/sync-local.mjs`，再调用 `miniapp` 工具的 `restart`（`pluginId: minimax-plugin-marketplace`），无需等待用户再次要求；`--version 0.9.0` 仅用于自更新流程测试。
+
+## 发布约定
+
+- 发布以推送 annotated tag `v<version>` 为准：`release.yml` 由 `v*` tag 触发（测试 → `release.mjs pack --check-tag "$GITHUB_REF_NAME"` → `gh release create` 上传 `minimax-plugin-marketplace-<version>.zip` 与 `.zip.sha256`）。仅改版本号、commit 或 push main 不算发布，不会创建 GitHub Release。
+- 发布前校验：版本与文档同步后运行 `check-version`、测试、语法检查与 `release.mjs pack --check-tag v<version>`。
+- 在 main HEAD 打 tag 并推送，等待 Release 工作流成功；核验 latest release 非 draft/prerelease，且 ZIP 资产 digest 与本地 pack 的 `.zip.sha256` 一致。
 
 ## 模块地图（详见 docs/engineering.md）
 

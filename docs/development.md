@@ -68,6 +68,12 @@ node scripts/sync-local.mjs --dest <dir>      # 指定安装目录（或 --plugi
 
 发布 ZIP 为扁平根目录：插件包内容 + 仓库根 `minimax-plugin-repo-list.txt`（不含 README）。`ci.yml` 在 push main / PR / 手动触发时运行 `check-version`、测试、语法检查与打包冒烟；`release.yml` 在推送 tag `v<version>` 时校验 tag、跑测试、打包并用 `gh release create` 上传 `minimax-plugin-marketplace-<version>.zip` 与 `.zip.sha256`（插件自我更新即读取该 Release 资产，不提供源索引 `minimax-plugin-bazaar.json`）。
 
+**发布以 tag 为准**：`release.yml` 只由推送匹配 `v*` 的 tag 触发，仅修改版本号、commit 或 push main 不会创建 GitHub Release。发布顺序：版本/文档同步 → 校验（`check-version`、测试、语法、`release.mjs pack --check-tag v<version>`）→ 提交并 push main → 在 main HEAD 创建 annotated tag `v<version>` 并 `git push origin v<version>` → 等待 Release 工作流成功 → 核验 latest release 非 draft/prerelease 且 ZIP 资产 digest 与本地 pack 的 `.zip.sha256` 一致。
+
+```bash
+git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z
+```
+
 ## 安装标识与本地存储
 
 - 市场完成的安装/更新在插件包根写 `.minimax-plugin-marketplace.json`（`schemaVersion: 1`、`installedBy`、`name`、`version`、`installMode`、`installedAt`、`sha256`、`source`）。只有标识合法且 `name` 一致的包视为 managed，才允许更新/卸载；无标识或标识被篡改的插件永远视为外部安装。`pluginsDir` 默认从宿主 `dataDir` 的 `<数据根>/v2/plugin-data/...` 推导为 `<数据根>/plugins`（`MARKETPLACE_PLUGINS_DIR` 非空时优先覆盖）。

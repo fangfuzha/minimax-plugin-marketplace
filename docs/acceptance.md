@@ -18,6 +18,8 @@
 - ZIP 确定性：固定时间戳、deflate、排序、仅文件条目；`release.mjs` 不依赖 git。
 - `ci.yml`（push main / PR / dispatch，Node 22）：`check-version`、测试、后端+测试+scripts 语法、client 语法、`pack` 冒烟。
 - `release.yml`（tag `v*`，`contents: write`）：测试、`pack --check-tag "$GITHUB_REF_NAME"`、`gh release create` 上传 ZIP 与 `.zip.sha256`（不提供 bazaar 索引资产）。
+- 发布必须推送 annotated tag `v<version>`，由 `release.yml` 创建非 draft/prerelease 的 GitHub Release；仅提交或 push main 不算发布。
+- Release 资产 ZIP 的 digest 与 `node scripts/release.mjs pack` 生成的 `.zip.sha256` 一致。
 - 自我更新只读 GitHub Release 资产：优先同名 ZIP；校验顺序 `.sha256` → `SHA256SUMS.txt`/`checksums.txt` → 资产 `digest`；下载缓存到 `<dataDir>/downloads/`，staging 校验后原子替换、失败回滚、旧目录进 trash；apply 由单飞锁串行化（并发返回 `self-update-busy`），版本取 ZIP 内清单。
 
 ## 后端 / API / 安全
